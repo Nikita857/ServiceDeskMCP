@@ -43,7 +43,12 @@ RUN useradd -m mcp && \
 RUN mkdir -p /etc/nginx/ssl && \
     rm -f /etc/nginx/sites-enabled/default && \
     sed -i 's/^user www-data;/user mcp;/' /etc/nginx/nginx.conf && \
-    chown -R mcp:mcp /var/log/nginx /var/lib/nginx /etc/nginx/ssl
+    chown -R mcp:mcp /var/log/nginx /var/lib/nginx /etc/nginx/ssl && \
+    # Debian-пакет nginx (в отличие от официального образа) не линкует логи на
+    # stdout/stderr — без этого его запросы не попадают в `docker logs`.
+    rm -f /var/log/nginx/access.log /var/log/nginx/error.log && \
+    ln -sf /dev/stdout /var/log/nginx/access.log && \
+    ln -sf /dev/stderr /var/log/nginx/error.log
 
 COPY docker/nginx.conf /etc/nginx/conf.d/mcp.conf
 COPY docker/entrypoint.sh docker/run-mcp.sh docker/run-mcpo.sh /app/docker/

@@ -55,13 +55,14 @@ docker-сети, без `depends_on` — и обращается к бэкенд
 
 ```bash
 cp .env.example .env         # заполнить SERVICEDESK_API_URL / MCP_SERVICE_KEY / MCPO_API_KEY
-mkdir -p certs                # положить сюда настоящие cert.pem и key.pem
+mkdir -p certs                # положить сюда настоящие fullchain.pem и privkey.pem
 docker compose up -d --build
 ```
 
 `certs/` — пустой каталог под volume-маунт (см. `certs/.gitkeep`), реальные
-`cert.pem`/`key.pem` в git не попадают (см. `.gitignore`) — без них nginx не
-стартует (`cannot load certificate`). Каталоги данных (`INSTRUCTIONS_DIR` и т.п.)
+`fullchain.pem`/`privkey.pem` (стандартные имена certbot/Let's Encrypt) в git не
+попадают (см. `.gitignore`) — без них nginx не стартует (`cannot load certificate`).
+Каталоги данных (`INSTRUCTIONS_DIR` и т.п.)
 зафиксированы на `/app/data/...` и вынесены в именованные volume — иначе инструкции,
 кэш видео и загруженные бланки не переживут пересоздание контейнера.
 
@@ -77,9 +78,9 @@ docker build -t servicedesk-mcp .
 docker run -p 9881:443 \
   -e MCPO_API_KEY=<ключ> \
   -e MCP_SERVICE_KEY=<ключ> \
-  -e SERVICEDESK_API_URL=https://sd.bormash.ru \
-  -v $(pwd)/certs/cert.pem:/etc/nginx/ssl/cert.pem:ro \
-  -v $(pwd)/certs/key.pem:/etc/nginx/ssl/key.pem:ro \
+  -e SERVICEDESK_API_URL=http://sd.bormash.ru \
+  -v $(pwd)/certs/fullchain.pem:/etc/nginx/ssl/fullchain.pem:ro \
+  -v $(pwd)/certs/privkey.pem:/etc/nginx/ssl/privkey.pem:ro \
   servicedesk-mcp
 ```
 

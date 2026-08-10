@@ -23,9 +23,9 @@ services:
       - mcp-templates:/app/data/document_templates
       # Кэш моделей faster-whisper (~500 МБ на "small"): без volume модель качалась бы заново на каждый рестарт.
       - mcp-whisper-cache:/home/mcp/.cache
-      # Настоящие cert.pem/key.pem кладутся сюда руками на хосте, в git их нет (см. certs/.gitkeep).
-      - ./certs/cert.pem:/etc/nginx/ssl/cert.pem:ro
-      - ./certs/key.pem:/etc/nginx/ssl/key.pem:ro
+      # Настоящие fullchain.pem/privkey.pem кладутся сюда руками на хосте, в git их нет (см. certs/.gitkeep).
+      - ./certs/fullchain.pem:/etc/nginx/ssl/fullchain.pem:ro
+      - ./certs/privkey.pem:/etc/nginx/ssl/privkey.pem:ro
     restart: unless-stopped
 
 volumes:
