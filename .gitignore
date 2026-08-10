@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Данные времени выполнения — реальные инструкции/видео/бланки пользователей, не код
+my_app_instructions/
+my_app_instructions_images/
+my_app_videos/
+my_app_document_templates/
+
+# IDE
+.idea/
+.vscode/
+
+.env

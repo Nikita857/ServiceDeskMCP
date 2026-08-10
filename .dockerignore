@@ -1,0 +1,10 @@
+.pytest_cache
+__pycache__
+**/__pycache__
+*.pyc
+tests
+.venv
+my_app_instructions
+my_app_instructions_images
+my_app_videos
+my_app_document_templates

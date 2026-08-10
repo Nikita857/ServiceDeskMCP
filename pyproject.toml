@@ -1,0 +1,43 @@
+[project]
+name = "servicedesk-mcp"
+version = "1.0.0"
+description = "MCP-сервер ServiceDesk: инструкции (PDF/txt) и создание заявок"
+requires-python = ">=3.11"
+dependencies = [
+    # Верхняя граница обязательна: в mcp 2.0 FastMCP вынесен в отдельный пакет, и
+    # `from mcp.server.fastmcp import FastMCP` там больше не работает — свежая установка
+    # по «mcp>=1.2» подтягивает 2.0 и роняет сервер на импорте.
+    "mcp>=1.2,<2",
+    "pypdf>=5.0",
+    "pillow>=10.0",
+    "pdf2image>=1.17",
+    "httpx>=0.27",
+    # zoneinfo сам базу часовых поясов не несёт — на Windows без этого пакета
+    # ZoneInfo("Europe/Moscow") падает с ZoneInfoNotFoundError. На Linux почти всегда
+    # уже стоит системная tzdata, но пакет ставится дополнительно как гарантия.
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+# Расшифровка видео нужна не на каждой установке, а тянет за собой модель и PyAV,
+# поэтому вынесена в extra: pip install -e ".[transcribe]"
+transcribe = ["faster-whisper>=1.0"]
+# Распознавание сканов. Сам Tesseract — внешняя программа, pip ставит только обвязку:
+# см. раздел «Распознавание сканов» в README.
+ocr = ["pytesseract>=0.3.13"]
+# Заполнение бланков Word/Excel, приложенных пользователем в чат.
+documents = ["python-docx>=1.1", "openpyxl>=3.1"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+servicedesk-mcp = "servicedesk_mcp.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["servicedesk_mcp*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
