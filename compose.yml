@@ -6,14 +6,12 @@ services:
       context: .
       dockerfile: Dockerfile
     image: servicedesk-mcp
-    container_name: servicedesk-mcp
-    ports:
-      - "9881:443"
+    container_name: mcp
     env_file:
       - .env
     environment:
       # Публичный домен ServiceDesk — mcp обращается к бэкенду так же, как внешний
-      # клиент, отдельной docker-сети с ним больше нет. Переопределяется через .env.
+      # клиент, отдельной docker-сети с бэкендом на уровне API у него нет.
       SERVICEDESK_API_URL: ${SERVICEDESK_API_URL:-http://sd.bormash.ru}
       MCPO_API_KEY: ${MCPO_API_KEY:?Set MCPO_API_KEY in .env}
     volumes:
@@ -23,10 +21,20 @@ services:
       - mcp-templates:/app/data/document_templates
       # Кэш моделей faster-whisper (~500 МБ на "small"): без volume модель качалась бы заново на каждый рестарт.
       - mcp-whisper-cache:/home/mcp/.cache
-      # Настоящие fullchain.pem/privkey.pem кладутся сюда руками на хосте, в git их нет (см. certs/.gitkeep).
-      - ./certs/fullchain.pem:/etc/nginx/ssl/fullchain.pem:ro
-      - ./certs/privkey.pem:/etc/nginx/ssl/privkey.pem:ro
+    # Порты наружу не публикуются: mcpo (8000) отдаёт reverse-proxy ServiceDesk
+    # (nginx-контейнер бэкенда, обращается как http://mcp:8000/ по имени сервиса) —
+    # TLS и публичный домен там же, см. README «Docker».
+    networks:
+      - servicedesk-net
     restart: unless-stopped
+
+networks:
+  # Сеть уже создаётся стеком ServiceDesk (backend/compose.yml, project name "backend"),
+  # поэтому external, а не собственное объявление — иначе Compose попытается создать
+  # вторую сеть с тем же именем и ServiceDesk-nginx этот контейнер не увидит.
+  servicedesk-net:
+    name: backend_servicedesk-net
+    external: true
 
 volumes:
   mcp-instructions:

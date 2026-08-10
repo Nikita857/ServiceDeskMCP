@@ -40,47 +40,41 @@ servicedesk-mcp          # либо python -m servicedesk_mcp.server
 
 ## Docker
 
-Образ — не просто сам MCP-сервер: в одном контейнере под supervisor-скриптом
-(`docker/entrypoint.sh`) поднимаются три процесса:
+Контейнер поднимает два процесса под supervisor-скриптом (`docker/entrypoint.sh`):
 
 1. **mcp** (`servicedesk-mcp`, uvicorn/SSE) — слушает только `127.0.0.1:8001`, наружу
    из контейнера не смотрит вообще;
-2. **mcpo** (`ghcr.io/open-webui/mcpo`, ставится через `pip install mcpo`) — оборачивает
-   SSE в OpenAPI/REST с авторизацией по API-ключу, слушает `127.0.0.1:8000`;
-3. **nginx** — терминирует TLS на `:443` и проксирует на mcpo.
+2. **mcpo** (`pip install mcpo`) — оборачивает SSE в OpenAPI/REST с авторизацией по
+   API-ключу, слушает `0.0.0.0:8000` — это единственное, что видно снаружи контейнера.
 
-Сервис полностью независим от ServiceDesk на уровне оркестрации — не в его
-docker-сети, без `depends_on` — и обращается к бэкенду как внешний клиент, по
-`SERVICEDESK_API_URL`.
+TLS и публичный домен в образе не термируются — этим занимается внешний реверс-прокси
+(в проде — nginx-контейнер самого [ServiceDesk](https://github.com/Nikita857/ServiceDesk),
+который проксирует `sd.bormash.ru` на `http://mcp:8000/` по имени сервиса в общей
+docker-сети). На уровне API mcp по-прежнему независим — к бэкенду обращается как внешний
+клиент, по `SERVICEDESK_API_URL`, без `depends_on` и общего docker-compose файла.
 
 ```bash
 cp .env.example .env         # заполнить SERVICEDESK_API_URL / MCP_SERVICE_KEY / MCPO_API_KEY
-mkdir -p certs                # положить сюда настоящие fullchain.pem и privkey.pem
 docker compose up -d --build
 ```
 
-`certs/` — пустой каталог под volume-маунт (см. `certs/.gitkeep`), реальные
-`fullchain.pem`/`privkey.pem` (стандартные имена certbot/Let's Encrypt) в git не
-попадают (см. `.gitignore`) — без них nginx не стартует (`cannot load certificate`).
-Каталоги данных (`INSTRUCTIONS_DIR` и т.п.)
-зафиксированы на `/app/data/...` и вынесены в именованные volume — иначе инструкции,
-кэш видео и загруженные бланки не переживут пересоздание контейнера.
+`compose.yml` подключает контейнер к сети `backend_servicedesk-net` как `external:
+true` — она уже создана стеком ServiceDesk (`backend/compose.yml`, `name: backend`),
+поднимать `mcp` нужно после него. Порты наружу не публикуются: `mcpo` реверс-прокси
+достаёт напрямую по DNS-имени сервиса (`mcp`) внутри этой сети.
 
-nginx стартует master-процессом от root (иначе не забиндить порт `:443`), но воркеры
-nginx и сами процессы mcp/mcpo всегда выполняются от непривилегированного пользователя
-`mcp` (`user mcp;` в `nginx.conf`, `su -p` в entrypoint). Если падает любой из трёх
-процессов — падает весь контейнер (простой `wait -n` на все PID), Docker его перезапустит.
+Каталоги данных (`INSTRUCTIONS_DIR` и т.п.) зафиксированы на `/app/data/...` и
+вынесены в именованные volume — иначе инструкции, кэш видео и загруженные бланки не
+переживут пересоздание контейнера.
 
-Без compose — тот же результат руками:
+Без compose — тот же результат руками (например, для локальной проверки без общей сети):
 
 ```bash
 docker build -t servicedesk-mcp .
-docker run -p 9881:443 \
+docker run -p 8000:8000 \
   -e MCPO_API_KEY=<ключ> \
   -e MCP_SERVICE_KEY=<ключ> \
   -e SERVICEDESK_API_URL=http://sd.bormash.ru \
-  -v $(pwd)/certs/fullchain.pem:/etc/nginx/ssl/fullchain.pem:ro \
-  -v $(pwd)/certs/privkey.pem:/etc/nginx/ssl/privkey.pem:ro \
   servicedesk-mcp
 ```
 

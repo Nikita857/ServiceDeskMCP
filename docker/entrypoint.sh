@@ -1,13 +1,12 @@
 #!/bin/bash
-# Единый контейнер: mcp (uvicorn/SSE, 127.0.0.1:8001) -> mcpo (127.0.0.1:8000) -> nginx (:443, TLS).
-# nginx стартует master-процессом от root (иначе не забиндить 443), сам процесс
-# при этом сконфигурирован опустить воркеры до пользователя mcp (см. docker/nginx.conf
-# и `user mcp;` в /etc/nginx/nginx.conf). mcp/mcpo всегда выполняются от mcp через su.
+# mcp (uvicorn/SSE, 127.0.0.1:8001) -> mcpo (0.0.0.0:8000). Оба процесса выполняются
+# от непривилегированного пользователя mcp (USER в Dockerfile) — TLS и публичный
+# домен целиком на реверс-прокси перед этим контейнером (см. README «Docker»).
 set -euo pipefail
 
 MCP_PORT="${MCP_PORT:-8001}"
 
-su -p -s /bin/sh mcp /app/docker/run-mcp.sh &
+/app/docker/run-mcp.sh &
 MCP_PID=$!
 
 echo "Waiting for MCP server on 127.0.0.1:${MCP_PORT}..."
@@ -24,15 +23,12 @@ if [ "$ready" -ne 1 ]; then
     exit 1
 fi
 
-su -p -s /bin/sh mcp /app/docker/run-mcpo.sh &
+/app/docker/run-mcpo.sh &
 MCPO_PID=$!
 
-nginx -g "daemon off;" &
-NGINX_PID=$!
+trap 'kill -TERM "$MCP_PID" "$MCPO_PID" 2>/dev/null || true' TERM INT
 
-trap 'kill -TERM "$MCP_PID" "$MCPO_PID" "$NGINX_PID" 2>/dev/null || true' TERM INT
-
-wait -n "$MCP_PID" "$MCPO_PID" "$NGINX_PID"
+wait -n "$MCP_PID" "$MCPO_PID"
 EXIT_CODE=$?
-kill -TERM "$MCP_PID" "$MCPO_PID" "$NGINX_PID" 2>/dev/null || true
+kill -TERM "$MCP_PID" "$MCPO_PID" 2>/dev/null || true
 exit "$EXIT_CODE"
