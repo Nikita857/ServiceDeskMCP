@@ -49,30 +49,39 @@ servicedesk-mcp          # либо python -m servicedesk_mcp.server
    SSE в OpenAPI/REST с авторизацией по API-ключу, слушает `127.0.0.1:8000`;
 3. **nginx** — терминирует TLS на `:443` и проксирует на mcpo.
 
+Сервис полностью независим от ServiceDesk на уровне оркестрации — не в его
+docker-сети, без `depends_on` — и обращается к бэкенду как внешний клиент, по
+`SERVICEDESK_API_URL`.
+
 ```bash
-docker build -t servicedesk-mcp .
-docker run -p 8443:443 \
-  -e MCPO_API_KEY=<ключ> \
-  -e SERVICEDESK_API_URL=http://backend:8080 \
-  -v $(pwd)/cert.pem:/etc/nginx/ssl/cert.pem:ro \
-  -v $(pwd)/key.pem:/etc/nginx/ssl/key.pem:ro \
-  servicedesk-mcp
+cp .env.example .env         # заполнить SERVICEDESK_API_URL / MCP_SERVICE_KEY / MCPO_API_KEY
+mkdir -p certs                # положить сюда настоящие cert.pem и key.pem
+docker compose up -d --build
 ```
 
-`/etc/nginx/ssl` в образе — пустой каталог, сертификаты в него не встроены и в git не
-попадают: `cert.pem`/`key.pem` подкладываются снаружи через volume, без них nginx не
+`certs/` — пустой каталог под volume-маунт (см. `certs/.gitkeep`), реальные
+`cert.pem`/`key.pem` в git не попадают (см. `.gitignore`) — без них nginx не
 стартует (`cannot load certificate`). Каталоги данных (`INSTRUCTIONS_DIR` и т.п.)
-зафиксированы на `/app/data/...` — под них тоже стоит примонтировать volume, иначе
-инструкции, кэш видео и загруженные бланки не переживут пересоздание контейнера.
+зафиксированы на `/app/data/...` и вынесены в именованные volume — иначе инструкции,
+кэш видео и загруженные бланки не переживут пересоздание контейнера.
 
 nginx стартует master-процессом от root (иначе не забиндить порт `:443`), но воркеры
 nginx и сами процессы mcp/mcpo всегда выполняются от непривилегированного пользователя
 `mcp` (`user mcp;` в `nginx.conf`, `su -p` в entrypoint). Если падает любой из трёх
 процессов — падает весь контейнер (простой `wait -n` на все PID), Docker его перезапустит.
 
-В `docker-compose` проекта [ServiceDesk](https://github.com/Nikita857/ServiceDesk)
-(`compose.yml`, сервис `mcp`) контейнер поднимается рядом с бэкендом и Postgres,
-наружу публикуется только порт `443`.
+Без compose — тот же результат руками:
+
+```bash
+docker build -t servicedesk-mcp .
+docker run -p 9881:443 \
+  -e MCPO_API_KEY=<ключ> \
+  -e MCP_SERVICE_KEY=<ключ> \
+  -e SERVICEDESK_API_URL=https://sd.bormash.ru \
+  -v $(pwd)/certs/cert.pem:/etc/nginx/ssl/cert.pem:ro \
+  -v $(pwd)/certs/key.pem:/etc/nginx/ssl/key.pem:ro \
+  servicedesk-mcp
+```
 
 ## Каталоги
 

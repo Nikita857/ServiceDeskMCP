@@ -1,0 +1,36 @@
+name: servicedesk-mcp
+
+services:
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: servicedesk-mcp
+    container_name: servicedesk-mcp
+    ports:
+      - "9881:443"
+    env_file:
+      - .env
+    environment:
+      # Публичный домен ServiceDesk — mcp обращается к бэкенду так же, как внешний
+      # клиент, отдельной docker-сети с ним больше нет. Переопределяется через .env.
+      SERVICEDESK_API_URL: ${SERVICEDESK_API_URL:-https://sd.bormash.ru}
+      MCPO_API_KEY: ${MCPO_API_KEY:?Set MCPO_API_KEY in .env}
+    volumes:
+      - mcp-instructions:/app/data/instructions
+      - mcp-instructions-images:/app/data/instructions_images
+      - mcp-videos:/app/data/videos
+      - mcp-templates:/app/data/document_templates
+      # Кэш моделей faster-whisper (~500 МБ на "small"): без volume модель качалась бы заново на каждый рестарт.
+      - mcp-whisper-cache:/home/mcp/.cache
+      # Настоящие cert.pem/key.pem кладутся сюда руками на хосте, в git их нет (см. certs/.gitkeep).
+      - ./certs/cert.pem:/etc/nginx/ssl/cert.pem:ro
+      - ./certs/key.pem:/etc/nginx/ssl/key.pem:ro
+    restart: unless-stopped
+
+volumes:
+  mcp-instructions:
+  mcp-instructions-images:
+  mcp-videos:
+  mcp-templates:
+  mcp-whisper-cache:

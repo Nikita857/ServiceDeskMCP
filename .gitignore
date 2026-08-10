@@ -19,3 +19,8 @@ my_app_document_templates/
 .vscode/
 
 .env
+
+# Реальные сертификаты — подкладываются на хосте, в git не попадают
+certs/*.pem
+certs/*.key
+certs/*.crt
