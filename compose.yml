@@ -14,7 +14,7 @@ services:
     environment:
       # Публичный домен ServiceDesk — mcp обращается к бэкенду так же, как внешний
       # клиент, отдельной docker-сети с ним больше нет. Переопределяется через .env.
-      SERVICEDESK_API_URL: ${SERVICEDESK_API_URL:-https://sd.bormash.ru}
+      SERVICEDESK_API_URL: ${SERVICEDESK_API_URL:-http://sd.bormash.ru}
       MCPO_API_KEY: ${MCPO_API_KEY:?Set MCPO_API_KEY in .env}
     volumes:
       - mcp-instructions:/app/data/instructions
