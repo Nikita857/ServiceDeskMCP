@@ -40,20 +40,39 @@ servicedesk-mcp          # либо python -m servicedesk_mcp.server
 
 ## Docker
 
+Образ — не просто сам MCP-сервер: в одном контейнере под supervisor-скриптом
+(`docker/entrypoint.sh`) поднимаются три процесса:
+
+1. **mcp** (`servicedesk-mcp`, uvicorn/SSE) — слушает только `127.0.0.1:8001`, наружу
+   из контейнера не смотрит вообще;
+2. **mcpo** (`ghcr.io/open-webui/mcpo`, ставится через `pip install mcpo`) — оборачивает
+   SSE в OpenAPI/REST с авторизацией по API-ключу, слушает `127.0.0.1:8000`;
+3. **nginx** — терминирует TLS на `:443` и проксирует на mcpo.
+
 ```bash
 docker build -t servicedesk-mcp .
-docker run -p 8000:8000 -e MCP_HOST=0.0.0.0 -e SERVICEDESK_API_URL=http://backend:8080 servicedesk-mcp
+docker run -p 8443:443 \
+  -e MCPO_API_KEY=<ключ> \
+  -e SERVICEDESK_API_URL=http://backend:8080 \
+  -v $(pwd)/cert.pem:/etc/nginx/ssl/cert.pem:ro \
+  -v $(pwd)/key.pem:/etc/nginx/ssl/key.pem:ro \
+  servicedesk-mcp
 ```
 
-По умолчанию сервер слушает `127.0.0.1:8000` — `MCP_HOST`/`MCP_PORT` обязательны для
-запуска в контейнере (см. «Переменные окружения» ниже). Каталоги данных (`INSTRUCTIONS_DIR`
-и т.п.) в образе зафиксированы на `/app/data/...` — под них стоит примонтировать volume,
-иначе инструкции, кэш видео и загруженные бланки не переживут пересоздание контейнера.
+`/etc/nginx/ssl` в образе — пустой каталог, сертификаты в него не встроены и в git не
+попадают: `cert.pem`/`key.pem` подкладываются снаружи через volume, без них nginx не
+стартует (`cannot load certificate`). Каталоги данных (`INSTRUCTIONS_DIR` и т.п.)
+зафиксированы на `/app/data/...` — под них тоже стоит примонтировать volume, иначе
+инструкции, кэш видео и загруженные бланки не переживут пересоздание контейнера.
+
+nginx стартует master-процессом от root (иначе не забиндить порт `:443`), но воркеры
+nginx и сами процессы mcp/mcpo всегда выполняются от непривилегированного пользователя
+`mcp` (`user mcp;` в `nginx.conf`, `su -p` в entrypoint). Если падает любой из трёх
+процессов — падает весь контейнер (простой `wait -n` на все PID), Docker его перезапустит.
 
 В `docker-compose` проекта [ServiceDesk](https://github.com/Nikita857/ServiceDesk)
-(`compose.yml`, сервис `mcp`) сервер поднимается рядом с бэкендом и Postgres. Публично
-наружу его отдаёт `mcpo` (`ghcr.io/open-webui/mcpo:main`) — оборачивает SSE в
-OpenAPI/REST с авторизацией по API-ключу, сам MCP-сервер в сети Docker наружу не смотрит.
+(`compose.yml`, сервис `mcp`) контейнер поднимается рядом с бэкендом и Postgres,
+наружу публикуется только порт `443`.
 
 ## Каталоги
 
@@ -70,10 +89,11 @@ OpenAPI/REST с авторизацией по API-ключу, сам MCP-сер�
 
 | Переменная | По умолчанию | Комментарий |
 |---|---|---|
-| `MCP_HOST` | `127.0.0.1` | `0.0.0.0` для запуска в Docker — FastMCP сам переменные `FASTMCP_*` не читает, host/port нужно передавать явно (см. `server.py::main`) |
-| `MCP_PORT` | `8000` | |
+| `MCP_HOST` | `127.0.0.1` | FastMCP сам переменные `FASTMCP_*` не читает, host/port нужно передавать явно (см. `server.py::main`). В образе Docker всегда `127.0.0.1` — mcpo обращается к mcp через loopback внутри одного контейнера, наружу смотрит только nginx |
+| `MCP_PORT` | `8000` | В образе Docker — `8001` (порт `8000` занят mcpo) |
 | `SERVICEDESK_API_URL` | `http://192.168.0.71:2007` | бэкенд ServiceDesk; сюда ходит MCP-сервер, а не Yandex |
 | `MCP_SERVICE_KEY` | *(пусто)* | общий секрет с бэкендом (`ai.agent.mcp.service-key`) для server-to-server запросов вместо JWT пользователя — см. `McpServiceAuthFilter` в бэкенде. Без него часть тулов (`set_conversation_title` и др.) падает обратно на JWT из аргумента `token` |
+| `MCPO_API_KEY` | — | только в Docker-образе: API-ключ, которым mcpo защищает REST/OpenAPI-обёртку (`Authorization: Bearer ...`). Обязателен — без него `mcpo` не стартует |
 | `POPPLER_BIN` | `C:\poppler\Library\bin` | применяется только на Windows |
 | `WHISPER_MODEL` | `small` | `tiny`/`base`/`small`/`medium`/`large-v3` |
 | `WHISPER_DEVICE` | `cpu` | `cuda`, если есть видеокарта |
