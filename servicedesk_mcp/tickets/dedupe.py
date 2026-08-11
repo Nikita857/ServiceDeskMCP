@@ -10,16 +10,26 @@ from typing import Dict, Optional, Tuple
 
 from ..config import TICKET_DEDUPE_TTL_SECONDS
 from ..util import _short_hash
-from .token import _token_subject
 
 _recent_tickets: Dict[str, Tuple[float, int]] = {}
 _recent_tickets_lock = threading.Lock()
 
 
-def _dedupe_key(token: str, title: str, description: str) -> str:
-    """Пользователь в ключ идёт хэшем: словарь живёт в памяти процесса и попадает в дампы."""
+def _dedupe_key(cache_seed: str, title: str, description: str) -> str:
+    """
+    Ключ памяти о недавно созданном тикете.
+
+    `cache_seed` — уже хэшированная затравка из `auth.resolve_auth`, сам секрет сюда не
+    попадает: словарь живёт в памяти процесса и оказывается в дампах.
+
+    Раньше затравка выводилась из claim `sub` JWT и потому переживала обновление
+    access-токена. С токеном хода такого свойства нет — значение меняется каждый ответ,
+    и память работает в границах хода. Это осознанный размен: повторные вызовы модели
+    внутри одного ответа (ровно тот случай, ради которого модуль написан) по-прежнему
+    ловятся, а межходовые дубли требуют подтверждения пользователя и так.
+    """
     return _short_hash(
-        f"{_short_hash(_token_subject(token))}|{title.strip().lower()}|{description.strip().lower()}"
+        f"{cache_seed}|{title.strip().lower()}|{description.strip().lower()}"
     )
 
 

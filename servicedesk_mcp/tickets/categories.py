@@ -22,9 +22,12 @@ _categories_cache: Dict[str, object] = {"at": 0.0, "value": None}
 _categories_lock = threading.Lock()
 
 
-def _load_categories(token: str) -> Optional[List[dict]]:
+def _load_categories(headers: dict) -> Optional[List[dict]]:
     """
     Категории, доступные пользователю при создании заявки, из GET /api/v1/categories.
+
+    `headers` приходят готовыми из `servicedesk_mcp.auth.resolve_auth` — способ
+    аутентификации (токен хода или JWT) этот модуль не различает и различать не должен.
 
     Возвращает None, если справочник получить не удалось — это надо отличать от «категорий
     нет», иначе при недоступном бэкенде модель получит пустой список и решит, что выбирать
@@ -39,7 +42,7 @@ def _load_categories(token: str) -> Optional[List[dict]]:
     try:
         response = httpx.get(
             CATEGORIES_URL,
-            headers={"Authorization": f"Bearer {token}"},
+            headers=headers,
             timeout=API_TIMEOUT,
         )
     except httpx.HTTPError as e:

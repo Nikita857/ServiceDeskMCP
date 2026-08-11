@@ -6,10 +6,13 @@ from servicedesk_mcp.users.directory import _load_directory
 from servicedesk_mcp.users.tools import list_users
 
 TOKEN = jwt()
+# _load_directory больше не знает про способ аутентификации — заголовки ему собирает
+# servicedesk_mcp.auth.resolve_auth, а тут подставляются напрямую.
+HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 
 
 def test_directory_is_loaded(backend):
-    directory = _load_directory(TOKEN)
+    directory = _load_directory(HEADERS)
     assert [item["fio"] for item in directory["employees"]] == [
         "Иванов Иван Иванович", "Петров Пётр Петрович",
     ]
@@ -19,15 +22,15 @@ def test_directory_is_loaded(backend):
 def test_request_uses_configured_page_size(backend):
     from servicedesk_mcp.config import USERS_DIRECTORY_PAGE_SIZE
 
-    _load_directory(TOKEN)
+    _load_directory(HEADERS)
     assert backend.gets[-1]["url"].endswith("/api/v1/users/directory")
     assert backend.gets[-1]["params"] == {"size": USERS_DIRECTORY_PAGE_SIZE, "page": 0}
     assert backend.gets[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
 
 
 def test_cache_prevents_second_request(backend):
-    _load_directory(TOKEN)
-    _load_directory(TOKEN)
+    _load_directory(HEADERS)
+    _load_directory(HEADERS)
     assert len(backend.gets) == 1
 
 
@@ -35,12 +38,12 @@ def test_unavailable_directory_is_not_empty(backend):
     """None и пустой список значат разное: при недоступном бэкенде агент не должен
     решить, что сотрудников и правда нет."""
     backend.directory_response = httpx.HTTPError("connection refused")
-    assert _load_directory(TOKEN) is None
+    assert _load_directory(HEADERS) is None
 
 
 def test_http_error_is_not_parsed_as_data(backend):
     backend.directory_response = FakeResponse(401, {"message": "Unauthorized"})
-    assert _load_directory(TOKEN) is None
+    assert _load_directory(HEADERS) is None
 
 
 def test_employees_without_fio_are_dropped(backend):
@@ -48,7 +51,7 @@ def test_employees_without_fio_are_dropped(backend):
         "content": [{"id": 9, "fio": "", "departmentName": "IT", "positionName": "Инженер"}],
         "totalElements": 1,
     }})
-    directory = _load_directory(TOKEN)
+    directory = _load_directory(HEADERS)
     assert directory["employees"] == []
 
 

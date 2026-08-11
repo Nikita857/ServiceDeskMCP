@@ -45,13 +45,15 @@ class DocumentError(Exception):
 
 
 # Скачанный шаблон между вызовами: inspect_document и fill_document идут подряд в одном
-# ходе модели. Ключ включает хэш токена — чужой пользователь не получит чужой файл даже
-# при совпадении file_id.
+# ходе модели. Ключ включает хэш значения аутентификации — чужой пользователь не получит
+# чужой файл даже при совпадении file_id. С токеном хода значение меняется каждый ответ,
+# поэтому кэш живёт в границах хода; пара inspect → fill идёт внутри одного, попадание
+# сохраняется.
 _cache: Dict[str, Tuple[float, str, str, str]] = {}
 
 
-def _cache_key(token: str, file_id: int) -> str:
-    return f"{_short_hash(token)}:{file_id}"
+def _cache_key(cache_seed: str, file_id: int) -> str:
+    return f"{cache_seed}:{file_id}"
 
 
 def _drop_cache() -> None:
@@ -106,19 +108,21 @@ def detect_kind(path: str) -> str:
     )
 
 
-def download_attachment(token: str, file_id: int) -> Tuple[str, str, str]:
+def download_attachment(auth, file_id: int) -> Tuple[str, str, str]:
     """Скачивает вложение диалога во временный файл.
 
-    Возвращает (путь, имя файла, вид документа). Ошибки — уже текстом для модели.
+    `auth` — результат `servicedesk_mcp.auth.resolve_auth`: готовые заголовки и затравка
+    для ключа кэша. Возвращает (путь, имя файла, вид документа). Ошибки — уже текстом
+    для модели.
     """
-    key = _cache_key(token, file_id)
+    key = _cache_key(auth.cache_seed, file_id)
     hit = _cached(key)
     if hit is not None:
         return hit
 
     url = AGENT_FILE_CONTENT_URL.format(file_id=file_id)
     try:
-        response = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=DOCUMENT_TIMEOUT)
+        response = httpx.get(url, headers=auth.headers, timeout=DOCUMENT_TIMEOUT)
     except httpx.TimeoutException as e:
         raise DocumentError("Файл не удалось получить: хранилище не ответило вовремя. "
                             "Попроси пользователя повторить через минуту.") from e
@@ -156,12 +160,12 @@ def download_attachment(token: str, file_id: int) -> Tuple[str, str, str]:
 
     kind = detect_kind(path)
     _cache[key] = (time.time(), path, filename, kind)
-    logger.info("Скачан шаблон file_id=%s (%s, %s байт, пользователь %s)",
-                file_id, kind, len(content), _short_hash(token))
+    logger.info("Скачан шаблон file_id=%s (%s, %s байт, аутентификация %s)",
+                file_id, kind, len(content), auth.cache_seed)
     return path, filename, kind
 
 
-def upload_result(token: str, path: str, filename: str, kind: str, source_file_id: int) -> str:
+def upload_result(auth, path: str, filename: str, kind: str, source_file_id: int) -> str:
     """Заливает готовый документ в бэкенд и возвращает ссылку на скачивание.
 
     source_file_id — номер исходного бланка: по нему бэкенд определяет диалог, к которому
@@ -175,7 +179,7 @@ def upload_result(token: str, path: str, filename: str, kind: str, source_file_i
                 AGENT_FILE_UPLOAD_URL,
                 files={"file": (filename, f, content_type)},
                 data={"sourceFileId": str(source_file_id)},
-                headers={"Authorization": f"Bearer {token}"},
+                headers=auth.headers,
                 timeout=DOCUMENT_TIMEOUT,
             )
     except httpx.TimeoutException as e:
@@ -204,7 +208,7 @@ def upload_result(token: str, path: str, filename: str, kind: str, source_file_i
     return url
 
 
-def upload_result_for_conversation(token: str, path: str, filename: str, kind: str, conversation_id: int) -> str:
+def upload_result_for_conversation(auth, path: str, filename: str, kind: str, conversation_id: int) -> str:
     """Заливает документ, заполненный из ШАБЛОНА С ДИСКА СЕРВЕРА, и возвращает ссылку.
 
     В отличие от upload_result: исходного вложения пользователя здесь нет, поэтому бэкенду
@@ -220,7 +224,7 @@ def upload_result_for_conversation(token: str, path: str, filename: str, kind: s
                 AGENT_FILE_UPLOAD_FROM_TEMPLATE_URL,
                 files={"file": (filename, f, content_type)},
                 data={"conversationId": str(conversation_id)},
-                headers={"Authorization": f"Bearer {token}"},
+                headers=auth.headers,
                 timeout=DOCUMENT_TIMEOUT,
             )
     except httpx.TimeoutException as e:
