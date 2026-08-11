@@ -33,6 +33,13 @@ server {
     ssl_certificate     /etc/nginx/certs/fullchain.pem;
     ssl_certificate_key /etc/nginx/certs/privkey.pem;
 
+    # Клиент мог закэшировать TLS-сессию/тикет с прошлых попыток (другой сервис на
+    # этом порту, другой конфиг). nginx считает переиспользованную сессию "чужой" для
+    # текущего vhost и отдаёт 421, хотя SNI/Host в текущем запросе верные. Отключаем
+    # resumption — каждое соединение получает полный handshake с нуля.
+    ssl_session_tickets off;
+    ssl_session_cache off;
+
     location / {
         if ($mcp_edge_authorized = 0) {
             return 401;
