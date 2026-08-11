@@ -34,10 +34,11 @@ services:
     container_name: mcp-nginx
     depends_on:
       - mcp
-    environment:
-      MCP_EDGE_AUTH_KEY: ${MCP_EDGE_AUTH_KEY:?Set MCP_EDGE_AUTH_KEY in .env}
     volumes:
-      - ./docker/nginx/mcp.conf.template:/etc/nginx/templates/mcp.conf.template:ro
+      # mcp.conf — реальный конфиг с готовым секретом внутри (не в git, см. .gitignore).
+      # Скопировать из mcp.conf.example и заполнить перед первым запуском — см. README
+      # «Docker». Монтируется напрямую в conf.d, никакого envsubst/шаблонов на старте нет.
+      - ./docker/nginx/mcp.conf:/etc/nginx/conf.d/mcp.conf:ro
       # fullchain.pem/privkey.pem кладутся сюда вручную (не в git, см. .gitignore) —
       # отдельный certbot под MCP не заводим, см. README «Docker».
       - ./docker/nginx/certs:/etc/nginx/certs:ro

@@ -22,3 +22,6 @@ my_app_document_templates/
 
 # TLS-сертификат для mcp-nginx (fullchain.pem/privkey.pem) — кладётся вручную, не в git
 docker/nginx/certs/*.pem
+
+# Реальный конфиг mcp-nginx с секретом внутри — копируется из mcp.conf.example, не в git
+docker/nginx/mcp.conf
