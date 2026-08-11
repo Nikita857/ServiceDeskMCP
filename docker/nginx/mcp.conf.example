@@ -17,7 +17,10 @@ map $http_x_mcp_edge_key $mcp_edge_authorized {
 }
 
 server {
-    listen 443 ssl;
+    # default_server — единственный вход на этот порт: если клиент подключается по IP
+    # или без SNI (curl/Postman на 127.0.0.1, проверки без домена), Host не совпадёт с
+    # server_name и nginx без этого отдаёт 421 Misdirected Request.
+    listen 443 ssl default_server;
     server_name sd.bormash.ru;
 
     ssl_certificate     /etc/nginx/certs/fullchain.pem;
