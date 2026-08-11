@@ -2,8 +2,8 @@
 import logging
 from typing import Optional
 
+from ..auth import resolve_auth
 from ..config import USERS_DIRECTORY_PAGE_SIZE
-from ..tickets.token import _normalize_token, _service_auth_headers, _token_log_fields, _token_problem
 from .directory import _format_directory, _load_directory
 
 logger = logging.getLogger("servicedesk-mcp")
@@ -14,30 +14,19 @@ LIST_USERS_DESCRIPTION = (
     "например «кто у нас директор», «кто работает в бухгалтерии», «есть ли у нас Иванов». "
     f"Отдаёт до {USERS_DIRECTORY_PAGE_SIZE} активных сотрудников; если в компании больше, "
     "в начале ответа будет пометка, что список неполный. "
-    "token — значение токена из системного промпта, передавать как есть. "
+    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
+    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
     "conversation_id — номер этого диалога из системного промпта, передавать как есть."
 )
 
 
 def list_users(token: str, conversation_id: Optional[int] = None) -> str:
-    # Служебная аутентификация (см. _service_auth_headers): бэкенд сам резолвит
-    # владельца диалога по conversation_id, JWT из аргумента token не используется и
-    # не может быть испорчен моделью. Аргумент token — запасной путь на случай, если
-    # служебный ключ не сконфигурирован (MCP_SERVICE_KEY пуст) или conversation_id
-    # не передан.
-    service_headers = _service_auth_headers(conversation_id)
-    if service_headers:
-        directory = _load_directory(token, headers=service_headers)
-        logger.info("list_users: аутентификация через service key")
-    else:
-        resolved_token = _normalize_token(token)
-        token_problem = _token_problem(resolved_token)
-        if token_problem:
-            logger.warning("list_users: отклонён токен (длина %s, сегменты %s, начало %r)",
-                           *_token_log_fields(resolved_token))
-            return token_problem
-        logger.info("list_users: аутентификация через аргумент token")
-        directory = _load_directory(resolved_token)
+    auth, problem = resolve_auth(token, conversation_id)
+    if problem:
+        logger.warning("list_users: не удалось собрать аутентификацию")
+        return problem
+
+    directory = _load_directory(auth.headers)
 
     if directory is None:
         return ("Не удалось получить справочник сотрудников: справочник недоступен. "

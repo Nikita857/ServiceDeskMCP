@@ -4,12 +4,11 @@ from typing import Optional
 
 import httpx
 
+from ..auth import resolve_auth
 from ..config import API_TIMEOUT, CREATE_TICKET_URL, TICKET_LINK_MAX, TICKET_TITLE_MAX
-from ..util import _short_hash
 from .api import _api_error_message, _normalize_priority
 from .categories import _coerce_category_id, _format_categories, _load_categories, _pick_category
 from .dedupe import _dedupe_key, _recall_recent_ticket, _remember_ticket
-from .token import _normalize_token, _token_log_fields, _token_problem
 
 logger = logging.getLogger("servicedesk-mcp")
 
@@ -17,15 +16,17 @@ LIST_CATEGORIES_DESCRIPTION = (
     "Возвращает список категорий заявок с их номерами. Вызывать ПЕРЕД create_ticket: "
     "номер категории оттуда — обязательный аргумент category_id. Категория определяет, "
     "на какую линию поддержки уйдёт заявка, поэтому выбирать её надо по сути проблемы "
-    "пользователя. token — значение токена из системного промпта, передавать как есть."
+    "пользователя. token — служебный ключ текущего хода из системного промпта, передавать "
+    "как есть; он действует только в этом ответе, значения из прошлых сообщений не подходят."
 )
 
 CREATE_TICKET_DESCRIPTION = (
     "Создаёт тикет (заявку в поддержку) от имени пользователя. ЕДИНСТВЕННЫЙ "
     "инструмент, который что-то меняет в системе. Вызывать ТОЛЬКО после того, как "
     "пользователь явно подтвердил показанные ему заголовок и описание. "
-    "token — значение токена из системного промпта, передавать как есть; никогда не "
-    "показывать его пользователю и не упоминать в ответе. "
+    "token — служебный ключ текущего хода из системного промпта, передавать как есть; он "
+    "действует только в этом ответе, значения из прошлых сообщений не подходят. Никогда не "
+    "показывай его пользователю и не упоминай в ответе. "
     "title — короткая суть проблемы, до 250 символов. "
     "description — подробное описание: что делал пользователь, что пошло не так, "
     "текст ошибки. "
@@ -40,15 +41,12 @@ CREATE_TICKET_DESCRIPTION = (
 
 
 def list_ticket_categories(token: str) -> str:
-    token = _normalize_token(token)
+    auth, problem = resolve_auth(token)
+    if problem:
+        logger.warning("list_ticket_categories: не удалось собрать аутентификацию")
+        return problem
 
-    token_problem = _token_problem(token)
-    if token_problem:
-        logger.warning("list_ticket_categories: отклонён токен (длина %s, сегменты %s, начало %r)",
-                       *_token_log_fields(token))
-        return token_problem
-
-    categories = _load_categories(token)
+    categories = _load_categories(auth.headers)
     if categories is None:
         return ("Не удалось получить список категорий: справочник недоступен. "
                 "Предложи пользователю обратиться к живому оператору.")
@@ -76,15 +74,13 @@ def create_ticket(
     тула пользователю, поэтому ни токена, ни сырого JSON, ни стектрейсов здесь быть
     не должно.
     """
-    token = _normalize_token(token)
     title = (title or "").strip()
     description = (description or "").strip()
 
-    token_problem = _token_problem(token)
-    if token_problem:
-        logger.warning("create_ticket: отклонён токен (длина %s, сегменты %s, начало %r)",
-                       *_token_log_fields(token))
-        return token_problem
+    auth, problem = resolve_auth(token)
+    if problem:
+        logger.warning("create_ticket: не удалось собрать аутентификацию")
+        return problem
 
     if not title:
         return "Не удалось создать тикет: не заполнен заголовок. Уточни у пользователя суть проблемы."
@@ -100,7 +96,7 @@ def create_ticket(
     # displayOrder (TicketCrudService.resolveSupportLine), то есть маршрутизация ломается
     # молча. Лучше вернуть модели ошибку, которую она исправит в этом же ходе, чем создать
     # заявку в неправильной очереди.
-    categories = _load_categories(token)
+    categories = _load_categories(auth.headers)
     if categories is None:
         return ("Не удалось создать тикет: справочник категорий недоступен, а без категории "
                 "заявка уйдёт не на ту линию поддержки. Предложи обратиться к живому оператору.")
@@ -113,7 +109,10 @@ def create_ticket(
                 f"(category_id={category_id!r}). Выбери номер из списка и вызови инструмент "
                 f"снова:\n{_format_categories(categories)}")
 
-    key = _dedupe_key(token, title, description)
+    # Дедуп в границах хода: при токене хода значение меняется каждый ответ, поэтому
+    # память «этот же пользователь просил такой же тикет» больше не переживает границу
+    # хода. Повторы модели внутри одного ответа — основной сценарий — по-прежнему ловятся.
+    key = _dedupe_key(auth.cache_seed, title, description)
     already_created = _recall_recent_ticket(key)
     if already_created is not None:
         return (f"Такой тикет уже создан минуту назад — это тикет №{already_created}. "
@@ -136,7 +135,7 @@ def create_ticket(
         response = httpx.post(
             CREATE_TICKET_URL,
             json=payload,
-            headers={"Authorization": f"Bearer {token}"},
+            headers=auth.headers,
             timeout=API_TIMEOUT,
         )
     except httpx.TimeoutException:
@@ -149,12 +148,12 @@ def create_ticket(
         return "Не удалось создать тикет: сервис недоступен. Предложи обратиться к живому оператору."
 
     if response.status_code not in (200, 201):
-        # Тело логируем, наружу отдаём только сообщение — токена в теле нет, в логах он тоже
-        # не появляется (в лог идёт хэш, не сам токен).
-        # Префикс токена в логе — чтобы 401 «протух» отличать от 401 «до бэкенда доехал
-        # не тот токен»: структурную проверку выше проходит и осмысленный, и чужой JWT.
-        logger.warning("create_ticket: HTTP %s (токен: длина %s, начало %r), тело: %s",
-                       response.status_code, len(token), token[:12], response.text[:500])
+        # Тело логируем, наружу отдаём только сообщение. В лог идёт хэш значения, а не оно
+        # само: для непрозрачного токена хода даже первые 12 символов — треть секрета.
+        # Хэша достаточно для того, ради чего префикс и логировался: отличить 401 «токен
+        # протух» от 401 «доехало другое значение» — во втором случае хэш будет другим.
+        logger.warning("create_ticket: HTTP %s (аутентификация %s), тело: %s",
+                       response.status_code, auth.cache_seed, response.text[:500])
         return _api_error_message(response.status_code, response.text)
 
     try:
@@ -166,8 +165,8 @@ def create_ticket(
                 "Попроси пользователя проверить список своих заявок.")
 
     _remember_ticket(key, ticket_id)
-    logger.info("create_ticket: создан тикет %s (пользователь %s, категория %s, линия %s)",
-                ticket_id, _short_hash(token), category["id"], category["line_id"])
+    logger.info("create_ticket: создан тикет %s (аутентификация %s, категория %s, линия %s)",
+                ticket_id, auth.cache_seed, category["id"], category["line_id"])
 
     status = data.get("status") or "NEW"
     return (f"Тикет №{ticket_id} создан. Категория: {category['name']}, статус: {status}, "

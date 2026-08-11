@@ -6,7 +6,7 @@ import tempfile
 from typing import List, Optional, Tuple
 
 from ..config import MAX_EDIT_VALUE_LENGTH, MAX_EDITS_PER_CALL
-from ..tickets.token import _normalize_token, _token_log_fields, _token_problem
+from ..auth import resolve_auth
 from . import excel, templates, word
 from .files import (
     DocumentError,
@@ -28,7 +28,8 @@ INSPECT_DESCRIPTION = (
     "мест, куда можно писать, и что в них сейчас написано. Вызывать ПЕРВЫМ, до "
     "fill_document: адреса из этой карты — обязательные аргументы заполнения, наугад их "
     "составлять нельзя. "
-    "token — значение токена из системного промпта, передавать как есть. "
+    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
+    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
     "file_id — номер файла из строки «Пользователь приложил файл» в сообщении."
 )
 
@@ -36,7 +37,8 @@ FILL_DESCRIPTION = (
     "Заполняет приложенный документ и возвращает готовый файл пользователю. Вызывать "
     "ТОЛЬКО после inspect_document и после того, как пользователь подтвердил показанные "
     "ему данные. "
-    "token — значение токена из системного промпта, передавать как есть. "
+    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
+    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
     "file_id — номер приложенного файла (исходный бланк, не результат). "
     "edits_json — JSON-массив правок вида "
     "[{\"target\": \"p3\", \"value\": \"Заказчик: ООО Ромашка\"}], где target — адрес из "
@@ -112,22 +114,14 @@ def _parse_extra_rows(raw) -> dict:
     return result
 
 
-def _check_token(token: str, tool: str) -> Optional[str]:
-    problem = _token_problem(token)
-    if problem:
-        logger.warning("%s: отклонён токен (длина %s, сегменты %s, начало %r)",
-                       tool, *_token_log_fields(token))
-    return problem
-
-
 def inspect_document(token: str, file_id: int) -> str:
-    token = _normalize_token(token)
-    problem = _check_token(token, "inspect_document")
+    auth, problem = resolve_auth(token)
     if problem:
+        logger.warning("inspect_document: не удалось собрать аутентификацию")
         return problem
 
     try:
-        path, filename, kind = download_attachment(token, int(file_id))
+        path, filename, kind = download_attachment(auth, int(file_id))
     except (ValueError, TypeError):
         return (f"Номер файла должен быть числом, получено {file_id!r}. Возьми его из строки "
                 f"«Пользователь приложил файл» в сообщении пользователя.")
@@ -154,9 +148,9 @@ def inspect_document(token: str, file_id: int) -> str:
 
 def fill_document(token: str, file_id: int, edits_json: str,
                   output_name: str = "", extra_rows_json: str = "") -> str:
-    token = _normalize_token(token)
-    problem = _check_token(token, "fill_document")
+    auth, problem = resolve_auth(token)
     if problem:
+        logger.warning("fill_document: не удалось собрать аутентификацию")
         return problem
 
     edits, error = _parse_edits(edits_json)
@@ -164,7 +158,7 @@ def fill_document(token: str, file_id: int, edits_json: str,
         return error
 
     try:
-        path, filename, kind = download_attachment(token, int(file_id))
+        path, filename, kind = download_attachment(auth, int(file_id))
     except (ValueError, TypeError):
         return f"Номер файла должен быть числом, получено {file_id!r}."
     except DocumentError as e:
@@ -193,7 +187,7 @@ def fill_document(token: str, file_id: int, edits_json: str,
                 f"Вызови inspect_document(file_id={file_id}) и возьми адреса оттуда.")
 
     try:
-        url = upload_result(token, output_path, output_filename, kind, int(file_id))
+        url = upload_result(auth, output_path, output_filename, kind, int(file_id))
     except DocumentError as e:
         return str(e)
 
@@ -235,7 +229,9 @@ FILL_TEMPLATE_DESCRIPTION = (
     "Заполняет ШАБЛОН С СЕРВЕРА (не вложение пользователя) и возвращает готовый файл "
     "пользователю. Вызывать ТОЛЬКО после inspect_template и после того, как пользователь "
     "подтвердил показанные ему данные. "
-    "token, conversation_id — значения из системного контекста, передавать как есть. "
+    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
+    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
+    "conversation_id — номер этого диалога из системного промпта, передавать как есть. "
     "template_name — точное имя файла из list_document_templates. "
     "edits_json, output_name, extra_rows_json — как у fill_document (см. его описание)."
 )
@@ -277,9 +273,12 @@ def inspect_template(template_name: str) -> str:
 
 def fill_template(token: str, conversation_id: int, template_name: str, edits_json: str,
                   output_name: str = "", extra_rows_json: str = "") -> str:
-    token = _normalize_token(token)
-    problem = _check_token(token, "fill_template")
+    # conversation_id здесь нужен не для аутентификации, а как параметр самого запроса:
+    # шаблон лежит на диске сервера, вложения пользователя нет, и бэкенду нечего резолвить
+    # как sourceFileId. Личность по-прежнему определяет только токен хода.
+    auth, problem = resolve_auth(token, conversation_id)
     if problem:
+        logger.warning("fill_template: не удалось собрать аутентификацию")
         return problem
 
     edits, error = _parse_edits(edits_json)
@@ -317,7 +316,7 @@ def fill_template(token: str, conversation_id: int, template_name: str, edits_js
         return f"Номер диалога должен быть числом, получено {conversation_id!r}."
 
     try:
-        url = upload_result_for_conversation(token, output_path, output_filename, kind, conv_id)
+        url = upload_result_for_conversation(auth, output_path, output_filename, kind, conv_id)
     except DocumentError as e:
         return str(e)
 

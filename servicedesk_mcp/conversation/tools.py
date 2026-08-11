@@ -4,8 +4,8 @@ from typing import Optional
 
 import httpx
 
+from ..auth import resolve_auth
 from ..config import API_TIMEOUT, CONVERSATION_TITLE_MAX, CONVERSATION_TITLE_URL_TEMPLATE
-from ..tickets.token import _normalize_token, _service_auth_headers, _token_log_fields, _token_problem
 
 logger = logging.getLogger("servicedesk-mcp")
 
@@ -14,19 +14,12 @@ SET_TITLE_DESCRIPTION = (
     "(по умолчанию диалог создаётся без названия). Вызывай РОВНО ОДИН РАЗ за весь диалог: "
     "на самом первом сообщении пользователя в новом диалоге. На последующих сообщениях "
     "этого же диалога НЕ вызывай повторно, даже если тема разговора меняется. "
-    "token — значение токена из системного промпта, передавать как есть. "
+    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
+    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
     "conversation_id — номер этого диалога из системного промпта, передавать как есть. "
     f"title — короткое название сути вопроса, 3-6 слов, без кавычек и точки в конце "
     f"(например «Не открывается 1С после обновления»), до {CONVERSATION_TITLE_MAX} символов."
 )
-
-
-def _check_token(token: str, tool: str) -> Optional[str]:
-    problem = _token_problem(token)
-    if problem:
-        logger.warning("%s: отклонён токен (длина %s, сегменты %s, начало %r)",
-                       tool, *_token_log_fields(token))
-    return problem
 
 
 def _title_error_message(status: int, body: str) -> str:
@@ -48,20 +41,10 @@ def set_conversation_title(token: str, conversation_id: int, title: str) -> str:
     except (TypeError, ValueError):
         return f"Номер диалога должен быть числом, получено {conversation_id!r}."
 
-    # Служебная аутентификация (см. _service_auth_headers): бэкенд сам резолвит
-    # владельца диалога по conv_id, JWT из аргумента token не используется и не может
-    # быть испорчен моделью. Аргумент token — запасной путь, если служебный ключ не
-    # сконфигурирован (MCP_SERVICE_KEY пуст).
-    request_headers = _service_auth_headers(conv_id)
-    if request_headers:
-        logger.info("set_conversation_title: аутентификация через service key")
-    else:
-        token = _normalize_token(token)
-        problem = _check_token(token, "set_conversation_title")
-        if problem:
-            return problem
-        logger.info("set_conversation_title: аутентификация через аргумент token")
-        request_headers = {"Authorization": f"Bearer {token}"}
+    auth, problem = resolve_auth(token, conv_id)
+    if problem:
+        logger.warning("set_conversation_title: не удалось собрать аутентификацию")
+        return problem
 
     title = (title or "").strip()
     if not title:
@@ -77,7 +60,7 @@ def set_conversation_title(token: str, conversation_id: int, title: str) -> str:
         response = httpx.patch(
             url,
             json={"title": title},
-            headers=request_headers,
+            headers=auth.headers,
             timeout=API_TIMEOUT,
         )
     except httpx.HTTPError as e:
@@ -85,11 +68,8 @@ def set_conversation_title(token: str, conversation_id: int, title: str) -> str:
         return "Не удалось назвать диалог: сервис недоступен."
 
     if response.status_code != 200:
-        logger.warning("set_conversation_title: HTTP %s, тело: %s",
-                       response.status_code, response.text[:300])
-        if response.status_code == 401 and "Authorization" in request_headers:
-            logger.warning("set_conversation_title: длина токена %s, сегменты %s, начало %r",
-                           *_token_log_fields(token))
+        logger.warning("set_conversation_title: HTTP %s (аутентификация %s), тело: %s",
+                       response.status_code, auth.cache_seed, response.text[:300])
         return _title_error_message(response.status_code, response.text)
 
     logger.info("set_conversation_title: диалог %s назван %r", conv_id, title)
