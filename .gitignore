@@ -13,6 +13,8 @@ my_app_instructions/
 my_app_instructions_images/
 my_app_videos/
 my_app_document_templates/
+# То же самое, когда MCP_FILES_DIR не задан и используется дефолтный ./data
+data/
 
 # IDE
 .idea/

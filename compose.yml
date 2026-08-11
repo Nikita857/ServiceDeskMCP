@@ -14,11 +14,18 @@ services:
       # клиент, отдельной docker-сети с бэкендом на уровне API у него нет.
       SERVICEDESK_API_URL: ${SERVICEDESK_API_URL:-http://sd.bormash.ru}
     volumes:
-      - mcp-instructions:/app/data/instructions
-      - mcp-instructions-images:/app/data/instructions_images
-      - mcp-videos:/app/data/videos
-      - mcp-templates:/app/data/document_templates
-      # Кэш моделей faster-whisper (~500 МБ на "small"): без volume модель качалась бы заново на каждый рестарт.
+      # Каталоги данных — bind-mount с хоста, а не именованные volume: инструкции, видео и
+      # шаблоны кладут туда руками, и через volume для этого пришлось бы каждый раз делать
+      # docker cp. MCP_FILES_DIR — корень, внутри которого лежат папки my_app_* (см. README).
+      # Монтируются на ЗАПИСЬ (без :ro): сервер пишет туда кэш картинок, расшифровки видео
+      # и распознанные тексты сканов.
+      - ${MCP_FILES_DIR:-./data}/my_app_instructions:/app/data/instructions
+      - ${MCP_FILES_DIR:-./data}/my_app_instructions_images:/app/data/instructions_images
+      - ${MCP_FILES_DIR:-./data}/my_app_videos:/app/data/videos
+      - ${MCP_FILES_DIR:-./data}/my_app_document_templates:/app/data/document_templates
+      # Кэш моделей faster-whisper (~500 МБ на "small") остаётся именованным volume: это
+      # чисто машинный кэш, руками туда никто не лезет, а на хосте он только мусорил бы.
+      # Без volume модель качалась бы заново на каждый рестарт.
       - mcp-whisper-cache:/home/mcp/.cache
     # Порт наружу не публикуется вообще: к mcp по имени сервиса ходит только сайдкар
     # mcp-nginx (TLS + проверка заголовка авторизации), см. README «Docker».
@@ -61,8 +68,4 @@ networks:
     external: true
 
 volumes:
-  mcp-instructions:
-  mcp-instructions-images:
-  mcp-videos:
-  mcp-templates:
   mcp-whisper-cache:
