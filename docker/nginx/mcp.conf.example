@@ -18,7 +18,8 @@ map $http_x_mcp_edge_key $mcp_edge_authorized {
 
 # Диагностика 421: стандартный access_log не показывает Host/SNI, а именно их
 # рассогласование чаще всего вызывает 421 Misdirected Request.
-log_format mcp_debug 'sni="$ssl_server_name" host="$http_host" '
+log_format mcp_debug 'conn=$connection sni="$ssl_server_name" host="$http_host" '
+                      'reused=$ssl_session_reused proto=$ssl_protocol '
                       '"$request" $status "$http_x_forwarded_for"';
 
 server {
