@@ -16,12 +16,19 @@ map $http_x_mcp_edge_key $mcp_edge_authorized {
     "REPLACE_WITH_SECRET" 1;
 }
 
+# Диагностика 421: стандартный access_log не показывает Host/SNI, а именно их
+# рассогласование чаще всего вызывает 421 Misdirected Request.
+log_format mcp_debug 'sni="$ssl_server_name" host="$http_host" '
+                      '"$request" $status "$http_x_forwarded_for"';
+
 server {
     # default_server — единственный вход на этот порт: если клиент подключается по IP
     # или без SNI (curl/Postman на 127.0.0.1, проверки без домена), Host не совпадёт с
     # server_name и nginx без этого отдаёт 421 Misdirected Request.
     listen 443 ssl default_server;
     server_name sd.bormash.ru;
+
+    access_log /dev/stdout mcp_debug;
 
     ssl_certificate     /etc/nginx/certs/fullchain.pem;
     ssl_certificate_key /etc/nginx/certs/privkey.pem;
