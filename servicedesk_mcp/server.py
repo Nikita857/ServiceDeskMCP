@@ -4,6 +4,7 @@ import os
 import sys
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 from .config import BASE_DIR, IMAGES_DIR, MCP_HOST, MCP_PORT, POPPLER_PATH, TEMPLATES_DIR, TESSERACT_CMD, TESSERACT_LANG, VIDEO_DIR
 from . import datetime_tool
@@ -21,7 +22,21 @@ logger = logging.getLogger("servicedesk-mcp")
 def build_server() -> FastMCP:
     """Инстанс с зарегистрированными тулами. Отдельной функцией — чтобы тесты могли
     собрать сервер и проверить состав тулов, ничего не запуская."""
-    mcp = FastMCP("ServiceDesk Instructions Server")
+    # host= обязательно передавать в конструктор, а не выставлять потом через
+    # server.settings.host — FastMCP решает, включать ли DNS rebinding protection
+    # (allowed_hosts только под localhost/127.0.0.1), один раз при __init__ по host,
+    # который на тот момент известен. Поздняя правка settings.host на этот выбор уже
+    # не влияет — снаружи (за mcp-nginx) реальный Host будет sd.bormash.ru, и без
+    # allowed_hosts сервер отвечает 421 "Invalid Host header" на любой не-localhost Host.
+    mcp = FastMCP(
+        "ServiceDesk Instructions Server",
+        host=MCP_HOST,
+        port=MCP_PORT,
+        transport_security=TransportSecuritySettings(
+            allowed_hosts=["sd.bormash.ru", "127.0.0.1:*", "localhost:*"],
+            allowed_origins=["https://sd.bormash.ru"],
+        ),
+    )
     conversation_tools.register(mcp)
     instruction_tools.register(mcp)
     ocr_tools.register(mcp)
@@ -54,8 +69,6 @@ def main() -> None:
         logger.warning("Instructions directory does not exist: %s", BASE_DIR)
 
     server = build_server()
-    server.settings.host = MCP_HOST
-    server.settings.port = MCP_PORT
     logger.info("Listening on %s:%s", MCP_HOST, MCP_PORT)
     server.run(transport="sse")
 
