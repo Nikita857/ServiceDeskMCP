@@ -40,43 +40,57 @@ servicedesk-mcp          # либо python -m servicedesk_mcp.server
 
 ## Docker
 
-Контейнер поднимает два процесса под supervisor-скриптом (`docker/entrypoint.sh`):
+Стек — два независимых от backend контейнера:
 
-1. **mcp** (`servicedesk-mcp`, uvicorn/SSE) — слушает только `127.0.0.1:8001`, наружу
-   из контейнера не смотрит вообще;
-2. **mcpo** (`pip install mcpo`) — оборачивает SSE в OpenAPI/REST с авторизацией по
-   API-ключу, слушает `0.0.0.0:8000` — это единственное, что видно снаружи контейнера.
+1. **mcp** (`servicedesk-mcp`, uvicorn/SSE) — слушает `0.0.0.0:8001` внутри
+   контейнера, но порт наружу не публикуется вообще — достать его может только
+   `mcp-nginx` по DNS-имени сервиса внутри docker-сети.
+2. **mcp-nginx** (`nginx:alpine`) — единственное, что видно снаружи: терминирует TLS
+   и перед проксированием на `mcp:8001` проверяет заголовок `X-MCP-Edge-Key` (сверяет
+   с `MCP_EDGE_AUTH_KEY`), иначе отдаёт 401. У сырого FastMCP/SSE своей авторизации
+   нет — весь периметр здесь.
 
-TLS и публичный домен в образе не термируются — этим занимается внешний реверс-прокси
-(в проде — nginx-контейнер самого [ServiceDesk](https://github.com/Nikita857/ServiceDesk),
-который проксирует `sd.bormash.ru` на `http://mcp:8000/` по имени сервиса в общей
-docker-сети). На уровне API mcp по-прежнему независим — к бэкенду обращается как внешний
-клиент, по `SERVICEDESK_API_URL`, без `depends_on` и общего docker-compose файла.
+> Раньше эту роль играл `mcpo` (SSE → OpenAPI/REST), но Yandex AI Studio (что
+> MCP Hub, что прямой `server_url` в Responses API) говорит с сервером именно по
+> MCP-протоколу, а не по OpenAPI — `mcpo` для этого сценария не подходит и из
+> деплоя убран.
+
+TLS не через certbot — сертификат `sd.bormash.ru` кладётся вручную в
+`docker/nginx/certs/` (два файла, `fullchain.pem` и `privkey.pem`), read-only
+монтируется в `mcp-nginx`. Каталог не в git (см. `.gitignore`), при обновлении
+сертификата файлы там нужно просто перезаписать и перезапустить `mcp-nginx`
+(`docker compose restart mcp-nginx`). На уровне API `mcp` по-прежнему независим —
+к бэкенду обращается как внешний клиент, по `SERVICEDESK_API_URL`, без `depends_on`
+и общего docker-compose файла.
 
 ```bash
-cp .env.example .env         # заполнить SERVICEDESK_API_URL / MCP_SERVICE_KEY / MCPO_API_KEY
+cp .env.example .env         # заполнить SERVICEDESK_API_URL / MCP_SERVICE_KEY / MCP_EDGE_AUTH_KEY
+cp <откуда_есть> docker/nginx/certs/fullchain.pem
+cp <откуда_есть> docker/nginx/certs/privkey.pem
 docker compose up -d --build
 ```
 
-`compose.yml` подключает контейнер к сети `backend_servicedesk-net` как `external:
-true` — она уже создана стеком ServiceDesk (`backend/compose.yml`, `name: backend`),
-поднимать `mcp` нужно после него. Порты наружу не публикуются: `mcpo` реверс-прокси
-достаёт напрямую по DNS-имени сервиса (`mcp`) внутри этой сети.
+`compose.yml` подключает оба контейнера к сети `backend_servicedesk-net` как
+`external: true` — она уже создана стеком ServiceDesk (`backend/compose.yml`, `name:
+backend`), поднимать этот стек нужно после него. Наружу публикуется только `8443` у
+`mcp-nginx` — хостовый `443` занят посторонним `apache2` на этом сервере, трогать его
+нельзя, поэтому используется отдельный порт.
 
 Каталоги данных (`INSTRUCTIONS_DIR` и т.п.) зафиксированы на `/app/data/...` и
 вынесены в именованные volume — иначе инструкции, кэш видео и загруженные бланки не
 переживут пересоздание контейнера.
 
-Без compose — тот же результат руками (например, для локальной проверки без общей сети):
+### Подключение к Yandex AI Studio (MCP Hub)
 
-```bash
-docker build -t servicedesk-mcp .
-docker run -p 8000:8000 \
-  -e MCPO_API_KEY=<ключ> \
-  -e MCP_SERVICE_KEY=<ключ> \
-  -e SERVICEDESK_API_URL=http://sd.bormash.ru \
-  servicedesk-mcp
-```
+1. AI Studio → Agent Atelier → MCP-серверы → «Создать MCP-сервер» → «Внешний
+   MCP-сервер».
+2. URL: `https://sd.bormash.ru:8443/sse`, транспорт — HTTP with SSE.
+3. Авторизация — Token-based: заголовок `X-MCP-Edge-Key`, значение = `MCP_EDGE_AUTH_KEY`
+   из `.env`.
+4. Выбрать тулы, которые видит модель.
+5. В backend `.env` `AI_AGENT_MCP_URL` должен буква-в-букву совпадать с URL,
+   зарегистрированным в Hub — иначе Yandex не подставит сохранённый заголовок при
+   вызове.
 
 ## Каталоги
 
@@ -93,11 +107,11 @@ docker run -p 8000:8000 \
 
 | Переменная | По умолчанию | Комментарий |
 |---|---|---|
-| `MCP_HOST` | `127.0.0.1` | FastMCP сам переменные `FASTMCP_*` не читает, host/port нужно передавать явно (см. `server.py::main`). В образе Docker всегда `127.0.0.1` — mcpo обращается к mcp через loopback внутри одного контейнера, наружу смотрит только nginx |
-| `MCP_PORT` | `8000` | В образе Docker — `8001` (порт `8000` занят mcpo) |
+| `MCP_HOST` | `127.0.0.1` | FastMCP сам переменные `FASTMCP_*` не читает, host/port нужно передавать явно (см. `server.py::main`). В образе Docker — `0.0.0.0` (см. `MCP_EDGE_AUTH_KEY` ниже — периметр не на loopback, а на `mcp-nginx`) |
+| `MCP_PORT` | `8000` | В образе Docker — `8001` |
 | `SERVICEDESK_API_URL` | `http://192.168.0.71:2007` | бэкенд ServiceDesk; сюда ходит MCP-сервер, а не Yandex |
 | `MCP_SERVICE_KEY` | *(пусто)* | общий секрет с бэкендом (`ai.agent.mcp.service-key`) для server-to-server запросов вместо JWT пользователя — см. `McpServiceAuthFilter` в бэкенде. Без него часть тулов (`set_conversation_title` и др.) падает обратно на JWT из аргумента `token` |
-| `MCPO_API_KEY` | — | только в Docker-образе: API-ключ, которым mcpo защищает REST/OpenAPI-обёртку (`Authorization: Bearer ...`). Обязателен — без него `mcpo` не стартует |
+| `MCP_EDGE_AUTH_KEY` | — | только для `mcp-nginx`: секрет, который сверяется с заголовком `X-MCP-Edge-Key` перед проксированием на сырой (без своей auth) MCP-сервер. То же значение прописывается в Yandex AI Studio при регистрации внешнего MCP-сервера (Token-based auth) |
 | `POPPLER_BIN` | `C:\poppler\Library\bin` | применяется только на Windows |
 | `WHISPER_MODEL` | `small` | `tiny`/`base`/`small`/`medium`/`large-v3` |
 | `WHISPER_DEVICE` | `cpu` | `cuda`, если есть видеокарта |

@@ -1,0 +1,37 @@
+# Edge для внешнего MCP-сервера: TLS-терминация + проверка заголовка авторизации перед
+# проксированием на сырой FastMCP/SSE (без встроенной auth, см. README «Docker»).
+#
+# ${MCP_EDGE_AUTH_KEY} подставляется официальным entrypoint'ом образа nginx (envsubst
+# по файлам в /etc/nginx/templates/, см. compose.yml) — значение попадает в конфиг один раз
+# при старте контейнера, не читается на каждый запрос.
+map $http_x_mcp_edge_key $mcp_edge_authorized {
+    default 0;
+    "${MCP_EDGE_AUTH_KEY}" 1;
+}
+
+server {
+    listen 443 ssl;
+    server_name sd.bormash.ru;
+
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+
+    location / {
+        if ($mcp_edge_authorized = 0) {
+            return 401;
+        }
+
+        proxy_pass http://mcp:8001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Connection '';
+
+        # SSE держит соединение открытым и стримит по частям — буферизация/чанкинг
+        # nginx это ломает (клиент не увидит событий, пока буфер не заполнится).
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding off;
+        proxy_read_timeout 3600s;
+    }
+}

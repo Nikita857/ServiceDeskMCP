@@ -13,7 +13,6 @@ services:
       # Публичный домен ServiceDesk — mcp обращается к бэкенду так же, как внешний
       # клиент, отдельной docker-сети с бэкендом на уровне API у него нет.
       SERVICEDESK_API_URL: ${SERVICEDESK_API_URL:-http://sd.bormash.ru}
-      MCPO_API_KEY: ${MCPO_API_KEY:?Set MCPO_API_KEY in .env}
     volumes:
       - mcp-instructions:/app/data/instructions
       - mcp-instructions-images:/app/data/instructions_images
@@ -21,9 +20,31 @@ services:
       - mcp-templates:/app/data/document_templates
       # Кэш моделей faster-whisper (~500 МБ на "small"): без volume модель качалась бы заново на каждый рестарт.
       - mcp-whisper-cache:/home/mcp/.cache
-    # Порты наружу не публикуются: mcpo (8000) отдаёт reverse-proxy ServiceDesk
-    # (nginx-контейнер бэкенда, обращается как http://mcp:8000/ по имени сервиса) —
-    # TLS и публичный домен там же, см. README «Docker».
+    # Порт наружу не публикуется вообще: к mcp по имени сервиса ходит только сайдкар
+    # mcp-nginx (TLS + проверка заголовка авторизации), см. README «Docker».
+    networks:
+      - servicedesk-net
+    restart: unless-stopped
+
+  # TLS-терминация и заголовок-авторизация перед сырым FastMCP/SSE (у него самого auth
+  # нет — см. README «Docker»). Независим от backend/nginx: свой контейнер, свой домен-порт,
+  # деплоится и перезапускается вместе с этим стеком, backend не трогает.
+  mcp-nginx:
+    image: nginx:1.27-alpine
+    container_name: mcp-nginx
+    depends_on:
+      - mcp
+    environment:
+      MCP_EDGE_AUTH_KEY: ${MCP_EDGE_AUTH_KEY:?Set MCP_EDGE_AUTH_KEY in .env}
+    volumes:
+      - ./docker/nginx/mcp.conf.template:/etc/nginx/templates/mcp.conf.template:ro
+      # fullchain.pem/privkey.pem кладутся сюда вручную (не в git, см. .gitignore) —
+      # отдельный certbot под MCP не заводим, см. README «Docker».
+      - ./docker/nginx/certs:/etc/nginx/certs:ro
+    # Хостовый 443 занят apache2 (обслуживает на этом хосте что-то другое, не трогаем) —
+    # публикуем mcp-nginx на 8443, внутри контейнера порт остаётся 443/ssl без изменений.
+    ports:
+      - "8443:443"
     networks:
       - servicedesk-net
     restart: unless-stopped

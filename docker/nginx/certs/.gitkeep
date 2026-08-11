@@ -1,0 +1,2 @@
+Положите сюда fullchain.pem и privkey.pem (сертификат sd.bormash.ru) перед `docker compose up`.
+Сами файлы в git не попадают — см. .gitignore.

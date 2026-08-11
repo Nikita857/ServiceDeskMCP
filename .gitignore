@@ -19,3 +19,6 @@ my_app_document_templates/
 .vscode/
 
 .env
+
+# TLS-сертификат для mcp-nginx (fullchain.pem/privkey.pem) — кладётся вручную, не в git
+docker/nginx/certs/*.pem
