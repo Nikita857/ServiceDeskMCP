@@ -1,8 +1,9 @@
-"""Тесты заполнения документов.
+"""Тесты тулов заполнения документов и утилит вокруг движка (см. documents/officecli.py
+и его прямые тесты паритета в test_documents_officecli.py).
 
 Сеть здесь не участвует: скачивание и заливка подменяются, а бланки собираются на лету
-в tmp_path. Без установленных python-docx/openpyxl тесты пропускаются — как и остальные
-необязательные зависимости сервера.
+в tmp_path через python-docx — он нужен только тестам как генератор фикстур, движок
+сервера на него больше не завязан. Без установленного python-docx тесты пропускаются.
 """
 import json
 import shutil
@@ -10,7 +11,7 @@ import shutil
 import pytest
 
 from conftest import jwt
-from servicedesk_mcp.documents import excel, templates, tools, word
+from servicedesk_mcp.documents import templates, tools
 from servicedesk_mcp.documents.files import DocumentError, detect_kind, result_filename
 
 docx_module = pytest.importorskip("docx", reason="python-docx не установлен")
@@ -34,174 +35,6 @@ def order_form(tmp_path):
     path = tmp_path / "заказ-наряд.docx"
     document.save(path)
     return str(path)
-
-
-@pytest.fixture
-def price_sheet(tmp_path):
-    """Книга Excel с формулой и объединённой шапкой."""
-    workbook = openpyxl_module.Workbook()
-    sheet = workbook.active
-    sheet.title = "Смета"
-    sheet["A1"] = "Наименование"
-    sheet["B1"] = "Сумма"
-    sheet["B4"] = "=SUM(B2:B3)"
-    sheet.merge_cells("A6:B6")
-    sheet["A6"] = "Итого по смете"
-
-    path = tmp_path / "смета.xlsx"
-    workbook.save(path)
-    return str(path)
-
-
-# ---------------------------------------------------------------------------- Word
-def test_word_map_shows_addresses_and_blanks(order_form):
-    card = word.build_map(order_form)
-
-    assert "p0: ЗАКАЗ-НАРЯД" in card
-    assert "[место под заполнение]" in card
-    assert "ТАБЛИЦА t0: 3 строк x 3 колонок" in card
-    assert "t0:r1 → c0=[пусто]" in card
-
-
-def test_word_fill_writes_values_and_keeps_formatting(order_form, tmp_path):
-    output = str(tmp_path / "результат.docx")
-    unknown, warnings = word.apply_edits(order_form, output, [
-        {"target": "p0", "value": "ЗАКАЗ-НАРЯД № 1274 от 05.08.2026"},
-        {"target": "p1", "value": "Заказчик: ООО «Ромашка»"},
-        {"target": "t0:r1:c1", "value": "Замена масла"},
-    ])
-
-    assert unknown == []
-    assert warnings == []
-
-    result = docx_module.Document(output)
-    assert result.paragraphs[0].text == "ЗАКАЗ-НАРЯД № 1274 от 05.08.2026"
-    assert result.paragraphs[1].text == "Заказчик: ООО «Ромашка»"
-    assert result.tables[0].rows[1].cells[1].text == "Замена масла"
-    # Ради этого и пишем в первый run, а не в paragraph.text.
-    assert result.paragraphs[0].runs[0].bold is True
-
-
-def test_word_fill_collects_unknown_targets_instead_of_failing(order_form, tmp_path):
-    output = str(tmp_path / "результат.docx")
-    unknown, _ = word.apply_edits(order_form, output, [
-        {"target": "p1", "value": "Заказчик: ООО «Ромашка»"},
-        {"target": "p99", "value": "нет такого абзаца"},
-        {"target": "t0:r9:c0", "value": "нет такой строки"},
-        {"target": "мусор", "value": "кривой адрес"},
-    ])
-
-    assert unknown == ["p99", "t0:r9:c0", "мусор"]
-    # Правка с верным адресом всё равно применилась: модель дозаполнит остальное.
-    assert docx_module.Document(output).paragraphs[1].text == "Заказчик: ООО «Ромашка»"
-
-
-def test_word_extra_rows_clone_last_row(order_form, tmp_path):
-    output = str(tmp_path / "результат.docx")
-    unknown, _ = word.apply_edits(
-        order_form, output,
-        [{"target": "t0:r4:c1", "value": "Четвёртая позиция"}],
-        extra_rows={"t0": 2},
-    )
-
-    assert unknown == []
-    result = docx_module.Document(output)
-    assert len(result.tables[0].rows) == 5
-    assert result.tables[0].rows[4].cells[1].text == "Четвёртая позиция"
-
-
-def test_word_extra_rows_do_not_copy_text_of_last_row(tmp_path):
-    """Последняя строка бланка — обычно «Итого» или подпись: копировать её текст нельзя."""
-    document = docx_module.Document()
-    table = document.add_table(rows=2, cols=2)
-    table.rows[0].cells[0].text = "Работа"
-    table.rows[1].cells[0].text = "ИТОГО"
-    table.rows[1].cells[1].text = "0,00"
-    source = str(tmp_path / "смета.docx")
-    document.save(source)
-
-    output = str(tmp_path / "результат.docx")
-    word.apply_edits(source, output, [], extra_rows={"t0": 2})
-
-    result = docx_module.Document(output)
-    assert len(result.tables[0].rows) == 4
-    assert [cell.text for cell in result.tables[0].rows[2].cells] == ["", ""]
-    assert [cell.text for cell in result.tables[0].rows[3].cells] == ["", ""]
-
-
-def test_word_extra_rows_for_missing_table_only_warns(order_form, tmp_path):
-    output = str(tmp_path / "результат.docx")
-    unknown, warnings = word.apply_edits(
-        order_form, output,
-        [{"target": "p1", "value": "Заказчик: ООО «Ромашка»"}],
-        extra_rows={"t5": 2},
-    )
-
-    assert unknown == []
-    assert warnings and "такой таблицы нет" in warnings[0]
-
-
-# ---------------------------------------------------------------------------- Excel
-def test_excel_map_lists_cells_and_merges(price_sheet):
-    card = excel.build_map(price_sheet)
-
-    assert "ЛИСТ «Смета»" in card
-    assert "A1=Наименование" in card
-    assert "B4==SUM(B2:B3)" in card
-    assert "объединённые ячейки: A6:B6" in card
-
-
-def test_excel_fill_writes_numbers_as_numbers_and_keeps_formula(price_sheet, tmp_path):
-    output = str(tmp_path / "результат.xlsx")
-    unknown, _ = excel.apply_edits(price_sheet, output, [
-        {"target": "Смета!A2", "value": "Замена масла"},
-        {"target": "Смета!B2", "value": "2 400,50"},
-        {"target": "Смета!B3", "value": "650"},
-    ])
-
-    assert unknown == []
-    sheet = openpyxl_module.load_workbook(output).active
-    assert sheet["A2"].value == "Замена масла"
-    # Строка «2 400,50» в ячейке превратила бы SUM в #VALUE!.
-    assert sheet["B2"].value == 2400.5
-    assert sheet["B3"].value == 650
-    assert sheet["B4"].value == "=SUM(B2:B3)"
-
-
-def test_excel_fill_keeps_leading_zeros_as_text(price_sheet, tmp_path):
-    output = str(tmp_path / "результат.xlsx")
-    excel.apply_edits(price_sheet, output, [
-        {"target": "A2", "value": "007"},        # табельный номер, код 1С, номер договора
-        {"target": "A3", "value": "0,5"},        # дробное — всё ещё число
-    ])
-
-    sheet = openpyxl_module.load_workbook(output).active
-    assert sheet["A2"].value == "007"
-    assert sheet["A3"].value == 0.5
-
-
-def test_excel_fill_accepts_bare_address_for_single_sheet(price_sheet, tmp_path):
-    output = str(tmp_path / "результат.xlsx")
-    unknown, _ = excel.apply_edits(price_sheet, output, [{"target": "A2", "value": "Работа"}])
-
-    assert unknown == []
-    assert openpyxl_module.load_workbook(output).active["A2"].value == "Работа"
-
-
-def test_excel_fill_redirects_merged_cell_to_anchor(price_sheet, tmp_path):
-    output = str(tmp_path / "результат.xlsx")
-    # B6 — часть объединённого A6:B6, писать в неё напрямую нельзя.
-    unknown, _ = excel.apply_edits(price_sheet, output, [{"target": "Смета!B6", "value": "Всего"}])
-
-    assert unknown == []
-    assert openpyxl_module.load_workbook(output).active["A6"].value == "Всего"
-
-
-def test_excel_fill_reports_unknown_sheet(price_sheet, tmp_path):
-    output = str(tmp_path / "результат.xlsx")
-    unknown, _ = excel.apply_edits(price_sheet, output, [{"target": "Лист42!A1", "value": "х"}])
-
-    assert unknown == ["Лист42!A1"]
 
 
 # ---------------------------------------------------------------------------- разбор аргументов
@@ -232,9 +65,13 @@ def test_parse_extra_rows_ignores_garbage():
 
 
 # ---------------------------------------------------------------------------- файлы
-def test_detect_kind_distinguishes_word_and_excel(order_form, price_sheet):
+def test_detect_kind_distinguishes_word_and_excel(order_form, tmp_path):
+    workbook = openpyxl_module.Workbook()
+    xlsx_path = tmp_path / "смета.xlsx"
+    workbook.save(xlsx_path)
+
     assert detect_kind(order_form) == "docx"
-    assert detect_kind(price_sheet) == "xlsx"
+    assert detect_kind(str(xlsx_path)) == "xlsx"
 
 
 def test_detect_kind_rejects_old_binary_format(tmp_path):

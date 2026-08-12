@@ -7,7 +7,7 @@ from typing import List, Optional, Tuple
 
 from ..config import MAX_EDIT_VALUE_LENGTH, MAX_EDITS_PER_CALL
 from ..auth import resolve_auth
-from . import excel, templates, word
+from . import officecli, templates
 from .files import (
     DocumentError,
     download_attachment,
@@ -24,10 +24,10 @@ logger = logging.getLogger("servicedesk-mcp")
 FILE_MARKER = "[[SD_FILE|{url}|{filename}]]"
 
 INSPECT_DESCRIPTION = (
-    "Показывает структуру приложенного пользователем документа Word или Excel: адреса "
-    "мест, куда можно писать, и что в них сейчас написано. Вызывать ПЕРВЫМ, до "
-    "fill_document: адреса из этой карты — обязательные аргументы заполнения, наугад их "
-    "составлять нельзя. "
+    "Показывает структуру приложенного пользователем документа Word, Excel или "
+    "PowerPoint: адреса мест, куда можно писать, и что в них сейчас написано. Вызывать "
+    "ПЕРВЫМ, до fill_document: адреса из этой карты — обязательные аргументы заполнения, "
+    "наугад их составлять нельзя. "
     "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
     "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
     "file_id — номер файла из строки «Пользователь приложил файл» в сообщении."
@@ -42,8 +42,9 @@ FILL_DESCRIPTION = (
     "file_id — номер приложенного файла (исходный бланк, не результат). "
     "edits_json — JSON-массив правок вида "
     "[{\"target\": \"p3\", \"value\": \"Заказчик: ООО Ромашка\"}], где target — адрес из "
-    "карты (p{абзац}, t{таблица}:r{строка}:c{колонка} для Word; «Лист!A1» для Excel), "
-    "а value — ПОЛНЫЙ новый текст этого места вместе с подписью поля. "
+    "карты (p{абзац}, t{таблица}:r{строка}:c{колонка} для Word; «Лист!A1» для Excel; "
+    "s{слайд}:sh{объект} для PowerPoint), а value — ПОЛНЫЙ новый текст этого места вместе "
+    "с подписью поля. "
     "output_name — имя итогового файла без расширения, необязательно. "
     "extra_rows_json — только для Word: {\"t0\": 3} добавит 3 строки в конец таблицы t0, "
     "если позиций больше, чем строк в бланке. "
@@ -51,6 +52,8 @@ FILL_DESCRIPTION = (
     "вызова. Если нужно что-то исправить или дозаполнить, передай ПОЛНЫЙ набор правок "
     "заново, включая те, что уже отправлял, — иначе прежние данные в документ не попадут."
 )
+
+_KIND_LABELS = {"docx": "Word", "xlsx": "Excel", "pptx": "PowerPoint"}
 
 
 def _parse_edits(raw) -> Tuple[List[dict], Optional[str]]:
@@ -129,7 +132,7 @@ def inspect_document(token: str, file_id: int) -> str:
         return str(e)
 
     try:
-        module = word if kind == "docx" else excel
+        module = officecli
         card = module.build_map(path)
     except RuntimeError as e:
         logger.error("inspect_document: окружение не готово: %s", e)
@@ -140,7 +143,7 @@ def inspect_document(token: str, file_id: int) -> str:
         return (f"Не удалось прочитать файл «{filename}»: {e}. Возможно, он повреждён или "
                 f"защищён паролем — попроси приложить его заново.")
 
-    kind_label = "Word" if kind == "docx" else "Excel"
+    kind_label = _KIND_LABELS.get(kind, kind)
     return (f"Документ «{filename}» ({kind_label}), file_id={file_id}.\n\n{card}\n\n"
             f"Дальше: собери у пользователя недостающие данные, покажи ему, что и куда "
             f"попадёт, дождись подтверждения и вызови fill_document.")
@@ -164,7 +167,7 @@ def fill_document(token: str, file_id: int, edits_json: str,
     except DocumentError as e:
         return str(e)
 
-    module = word if kind == "docx" else excel
+    module = officecli
     output_filename = result_filename(filename, output_name)
     output_path = os.path.join(tempfile.mkdtemp(prefix="sd_doc_out_"), output_filename)
 
@@ -254,7 +257,7 @@ def inspect_template(template_name: str) -> str:
     kind = templates.detect_template_kind(filepath)
 
     try:
-        module = word if kind == "docx" else excel
+        module = officecli
         card = module.build_map(filepath)
     except RuntimeError as e:
         logger.error("inspect_template: окружение не готово: %s", e)
@@ -265,7 +268,7 @@ def inspect_template(template_name: str) -> str:
         return (f"Не удалось прочитать шаблон «{template_name}»: {e}. Сообщи администратору — "
                 f"файл на сервере повреждён или защищён паролем.")
 
-    kind_label = "Word" if kind == "docx" else "Excel"
+    kind_label = _KIND_LABELS.get(kind, kind)
     return (f"Шаблон «{template_name}» ({kind_label}).\n\n{card}\n\n"
             f"Дальше: собери у пользователя недостающие данные, покажи ему, что и куда "
             f"попадёт, дождись подтверждения и вызови fill_template.")
@@ -290,7 +293,7 @@ def fill_template(token: str, conversation_id: int, template_name: str, edits_js
         return error
     kind = templates.detect_template_kind(filepath)
 
-    module = word if kind == "docx" else excel
+    module = officecli
     output_filename = result_filename(os.path.basename(filepath), output_name)
     output_path = os.path.join(tempfile.mkdtemp(prefix="sd_doc_out_"), output_filename)
 

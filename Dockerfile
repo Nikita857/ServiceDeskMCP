@@ -4,13 +4,32 @@ WORKDIR /app
 
 # poppler-utils — рендер страниц PDF (pdf2image, get_page_screenshot).
 # tesseract-ocr(-rus) — распознавание сканов (ocr_instruction).
+# curl/ca-certificates — только для загрузки officecli ниже, apt-пакета для него нет.
 # Отдельный ffmpeg не нужен: faster-whisper тянет его внутри PyAV (см. README «Расшифровка видео»).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         poppler-utils \
         tesseract-ocr \
         tesseract-ocr-rus \
+        curl \
+        ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+# officecli (github.com/iOfficeAI/OfficeCLI) — движок заполнения docx/xlsx/pptx, см.
+# servicedesk_mcp/documents/officecli.py. Кладём бинарник на этапе сборки образа и
+# сверяем контрольную сумму из релиза, а не полагаемся на auto-install пакета
+# officecli-sdk в рантайме: у контейнера нет исходящей сети, а установка «на лету»
+# от имени non-root mcp — лишняя точка отказа. Версию фиксируем явно, чтобы обновление
+# CLI было осознанным шагом, а не сюрпризом при пересборке образа.
+ARG OFFICECLI_VERSION=v1.0.143
+RUN curl -fsSL -o /usr/local/bin/officecli \
+        "https://github.com/iOfficeAI/OfficeCLI/releases/download/${OFFICECLI_VERSION}/officecli-linux-x64" && \
+    curl -fsSL -o /tmp/officecli.sha256sums \
+        "https://github.com/iOfficeAI/OfficeCLI/releases/download/${OFFICECLI_VERSION}/SHA256SUMS" && \
+    grep "officecli-linux-x64$" /tmp/officecli.sha256sums | sed 's/officecli-linux-x64$/officecli/' \
+        | (cd /usr/local/bin && sha256sum -c -) && \
+    chmod +x /usr/local/bin/officecli && \
+    rm /tmp/officecli.sha256sums
 
 COPY pyproject.toml ./
 COPY servicedesk_mcp servicedesk_mcp

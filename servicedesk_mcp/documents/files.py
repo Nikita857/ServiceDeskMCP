@@ -29,12 +29,15 @@ logger = logging.getLogger("servicedesk-mcp")
 
 DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+PPTX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+_CONTENT_TYPES = {"docx": DOCX_CONTENT_TYPE, "xlsx": XLSX_CONTENT_TYPE, "pptx": PPTX_CONTENT_TYPE}
 
-# Оба формата — это ZIP-архивы, различаются содержимым. Расширению из имени файла не
-# доверяем: переименованный .doc → .docx открывался бы с невнятной ошибкой библиотеки.
+# Все три формата — это ZIP-архивы, различаются содержимым. Расширению из имени файла не
+# доверяем: переименованный .doc → .docx открывался бы с невнятной ошибкой движка.
 _ZIP_MAGIC = b"PK\x03\x04"
 _DOCX_MARKER = "word/document.xml"
 _XLSX_MARKER = "xl/workbook.xml"
+_PPTX_MARKER = "ppt/presentation.xml"
 
 _FILENAME_STAR_RE = re.compile(r"filename\*\s*=\s*UTF-8''([^;]+)", re.IGNORECASE)
 _FILENAME_RE = re.compile(r'filename\s*=\s*"?([^";]+)"?', re.IGNORECASE)
@@ -84,13 +87,13 @@ def _filename_from_headers(headers, fallback: str) -> str:
 
 
 def detect_kind(path: str) -> str:
-    """`docx` | `xlsx` — по содержимому архива, а не по расширению."""
+    """`docx` | `xlsx` | `pptx` — по содержимому архива, а не по расширению."""
     with open(path, "rb") as f:
         if f.read(4) != _ZIP_MAGIC:
             raise DocumentError(
-                "Этот файл не Word и не Excel в современном формате. Скорее всего это "
-                "старый .doc/.xls или PDF — попроси пользователя пересохранить бланк "
-                "как .docx (Word) или .xlsx (Excel) и приложить снова."
+                "Этот файл не Word, не Excel и не PowerPoint в современном формате. "
+                "Скорее всего это старый .doc/.xls/.ppt или PDF — попроси пользователя "
+                "пересохранить бланк как .docx/.xlsx/.pptx и приложить снова."
             )
     try:
         with zipfile.ZipFile(path) as archive:
@@ -102,9 +105,11 @@ def detect_kind(path: str) -> str:
         return "docx"
     if _XLSX_MARKER in names:
         return "xlsx"
+    if _PPTX_MARKER in names:
+        return "pptx"
     raise DocumentError(
-        "Внутри файла нет ни документа Word, ни книги Excel. Попроси пользователя "
-        "приложить сам бланк в формате .docx или .xlsx."
+        "Внутри файла нет ни документа Word, ни книги Excel, ни презентации PowerPoint. "
+        "Попроси пользователя приложить сам бланк в формате .docx, .xlsx или .pptx."
     )
 
 
@@ -171,7 +176,7 @@ def upload_result(auth, path: str, filename: str, kind: str, source_file_id: int
     source_file_id — номер исходного бланка: по нему бэкенд определяет диалог, к которому
     относится документ, и проверяет права (номера диалога MCP-сервер не знает).
     """
-    content_type = DOCX_CONTENT_TYPE if kind == "docx" else XLSX_CONTENT_TYPE
+    content_type = _CONTENT_TYPES[kind]
     logger.info("upload_result: отправляю %r (kind=%s, source_file_id=%s)", filename, kind, source_file_id)
     try:
         with open(path, "rb") as f:
@@ -215,7 +220,7 @@ def upload_result_for_conversation(auth, path: str, filename: str, kind: str, co
     нечего резолвить как sourceFileId. Вместо него шлём conversation_id — бэкенд проверяет
     права по владению диалогом напрямую.
     """
-    content_type = DOCX_CONTENT_TYPE if kind == "docx" else XLSX_CONTENT_TYPE
+    content_type = _CONTENT_TYPES[kind]
     logger.info("upload_result_for_conversation: отправляю %r (kind=%s, conversation_id=%s)",
                 filename, kind, conversation_id)
     try:

@@ -25,9 +25,14 @@ transcribe = ["faster-whisper>=1.0"]
 # Распознавание сканов. Сам Tesseract — внешняя программа, pip ставит только обвязку:
 # см. раздел «Распознавание сканов» в README.
 ocr = ["pytesseract>=0.3.13"]
-# Заполнение бланков Word/Excel, приложенных пользователем в чат.
-documents = ["python-docx>=1.1", "openpyxl>=3.1"]
-dev = ["pytest>=8.0"]
+# Заполнение бланков Word/Excel/PowerPoint, приложенных пользователем в чат. Сам движок —
+# бинарник officecli (github.com/iOfficeAI/OfficeCLI), ставится отдельно на сервер
+# (см. README «Заполнение документов» и Dockerfile) — этот пакет только тонкий клиент
+# для его resident-протокола.
+documents = ["officecli-sdk>=0.1.7"]
+# python-docx/openpyxl не нужны движку в проде (см. documents extra выше) — тесты
+# используют их только как генератор .docx/.xlsx-фикстур и для проверки результата.
+dev = ["pytest>=8.0", "python-docx>=1.1", "openpyxl>=3.1"]
 
 [project.scripts]
 servicedesk-mcp = "servicedesk_mcp.server:main"
