@@ -333,3 +333,139 @@ def test_pptx_fill_keeps_formatting_of_multi_run_shape(tmp_path):
         runs = [c for c in shape["children"][0]["children"] if c["type"] == "run"]
         assert len(runs) == 1
         assert runs[0]["format"].get("bold") is True
+
+
+# ---------------------------------------------------------------------------- форматирование
+def test_word_paragraph_format_applies_bold_and_color(order_form, tmp_path):
+    output = str(tmp_path / "результат.docx")
+    unknown, warnings = engine.apply_edits(order_form, output, [
+        {"target": "p1", "value": "Заказчик: ООО «Ромашка»", "format": {"bold": True, "color": "FF0000"}},
+    ])
+
+    assert unknown == []
+    assert warnings == []
+    result = docx_module.Document(output)
+    run = result.paragraphs[1].runs[0]
+    assert run.text == "Заказчик: ООО «Ромашка»"
+    assert run.bold is True
+    assert run.font.color.rgb is not None
+
+
+def test_word_run_highlight_only_accepts_named_colors(order_form, tmp_path):
+    output = str(tmp_path / "результат.docx")
+    unknown, warnings = engine.apply_edits(order_form, output, [
+        {"target": "p1", "value": "Заказчик", "format": {"fill": "FF0000"}},   # HEX, не именованный
+    ])
+
+    assert unknown == []
+    assert warnings and "именованные цвета" in warnings[0]
+
+    output2 = str(tmp_path / "результат2.docx")
+    unknown2, warnings2 = engine.apply_edits(order_form, output2, [
+        {"target": "p1", "value": "Заказчик", "format": {"fill": "yellow"}},
+    ])
+    assert unknown2 == []
+    assert warnings2 == []
+
+
+def test_excel_cell_format_applies_bold_and_fill(price_sheet, tmp_path):
+    output = str(tmp_path / "результат.xlsx")
+    unknown, warnings = engine.apply_edits(price_sheet, output, [
+        {"target": "A2", "value": "Замена масла", "format": {"bold": True, "fill": "FFFF00"}},
+    ])
+
+    assert unknown == []
+    assert warnings == []
+    sheet = openpyxl_module.load_workbook(output).active
+    assert sheet["A2"].value == "Замена масла"
+    assert sheet["A2"].font.bold is True
+    assert sheet["A2"].fill.fgColor.rgb in ("00FFFF00", "FFFFFF00")
+
+
+def test_pptx_shape_format_warns_about_unsupported_fill(tmp_path):
+    sdk = engine._sdk()
+    path = str(tmp_path / "слайд.pptx")
+    with sdk.create(path, binary=engine.OFFICECLI_BIN, auto_install=False) as doc:
+        engine._cmd(doc, command="add", parent="/", type="slide")
+        engine._cmd(doc, command="add", parent="/slide[1]", type="shape")
+        engine._cmd(doc, command="save")
+
+    output = str(tmp_path / "результат.pptx")
+    unknown, warnings = engine.apply_edits(path, output, [
+        {"target": "s0:sh0", "value": "Заказчик", "format": {"bold": True, "fill": "yellow"}},
+    ])
+
+    assert unknown == []
+    assert warnings and "не поддерживается" in warnings[0]
+    with sdk.open(output, binary=engine.OFFICECLI_BIN, auto_install=False) as doc:
+        shape = engine._cmd(doc, command="get", path="/slide[1]/shape[1]", depth=2)["results"][0]
+        run = [c for c in shape["children"][0]["children"] if c["type"] == "run"][0]
+        assert run["format"].get("bold") is True
+
+
+# ---------------------------------------------------------------------------- новые элементы
+def test_word_extra_paragraphs_are_addressable_in_same_call(order_form, tmp_path):
+    # order_form — 3 абзаца (p0, p1, p2) перед таблицей: новый первый добавленный — p3.
+    output = str(tmp_path / "результат.docx")
+    unknown, warnings = engine.apply_edits(
+        order_form, output, [{"target": "p3", "value": "Примечание: годен"}],
+        extra_paragraphs=2,
+    )
+
+    assert unknown == []
+    result = docx_module.Document(output)
+    assert result.paragraphs[3].text == "Примечание: годен"
+    assert len(result.paragraphs) == 5
+
+
+def test_excel_extra_paragraphs_only_warns(price_sheet, tmp_path):
+    output = str(tmp_path / "результат.xlsx")
+    unknown, warnings = engine.apply_edits(price_sheet, output, [], extra_paragraphs=2)
+
+    assert unknown == []
+    assert warnings and "только в Word" in warnings[0]
+
+
+def test_word_extra_paragraphs_do_not_double_count_bounds(order_form, tmp_path):
+    # order_form — 3 абзаца (p0..p2) + extra_paragraphs=2 даёт ровно p0..p4 (5 штук).
+    # Регрессия: paragraph_count раньше прибавлял extra_paragraphs ПОВЕРХ уже прочитанного
+    # после цикла добавления body_children — граница уезжала на 2 дальше настоящей, и p5/p6
+    # проходили проверку, упираясь в несуществующий /body/p[N] у officecli.
+    output = str(tmp_path / "результат.docx")
+    unknown, warnings = engine.apply_edits(
+        order_form, output,
+        [{"target": "p4", "value": "последний реальный"}, {"target": "p5", "value": "за границей"}],
+        extra_paragraphs=2,
+    )
+
+    assert unknown == ["p5"]
+    result = docx_module.Document(output)
+    assert len(result.paragraphs) == 5
+    assert result.paragraphs[4].text == "последний реальный"
+
+
+def test_pptx_extra_slides_get_one_placeholder_shape(tmp_path):
+    sdk = engine._sdk()
+    path = str(tmp_path / "презентация.pptx")
+    with sdk.create(path, binary=engine.OFFICECLI_BIN, auto_install=False) as doc:
+        engine._cmd(doc, command="add", parent="/", type="slide")
+        engine._cmd(doc, command="add", parent="/slide[1]", type="shape", props={"text": "Титул"})
+        engine._cmd(doc, command="save")
+
+    output = str(tmp_path / "результат.pptx")
+    unknown, warnings = engine.apply_edits(path, output, [
+        {"target": "s1:sh0", "value": "Новый слайд: содержание"},
+    ], extra_slides=1)
+
+    assert unknown == []
+    card = engine.build_map(output)
+    assert "s1:sh0: Новый слайд: содержание" in card
+    assert "s0:sh0: Титул" in card   # исходный слайд не задет
+
+
+def test_docx_extra_slides_only_warns(order_form, tmp_path):
+    output = str(tmp_path / "результат.docx")
+    unknown, warnings = engine.apply_edits(order_form, output, [], extra_slides=1)
+
+    assert unknown == []
+    assert warnings and "только в PowerPoint" in warnings[0]

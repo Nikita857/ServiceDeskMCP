@@ -42,7 +42,7 @@ def test_parse_edits_accepts_object_form():
     edits, error = tools._parse_edits('{"p1": "Заказчик: ООО Ромашка"}')
 
     assert error is None
-    assert edits == [{"target": "p1", "value": "Заказчик: ООО Ромашка"}]
+    assert edits == [{"target": "p1", "value": "Заказчик: ООО Ромашка", "format": {}}]
 
 
 def test_parse_edits_rejects_broken_json():
@@ -62,6 +62,31 @@ def test_parse_extra_rows_ignores_garbage():
     assert tools._parse_extra_rows("не json") == {}
     assert tools._parse_extra_rows('{"t0": "три"}') == {}
     assert tools._parse_extra_rows('{"t0": 3}') == {"t0": 3}
+
+
+def test_parse_edits_picks_up_format_block():
+    edits, error = tools._parse_edits(json.dumps([
+        {"target": "p1", "value": "Заказчик", "format": {"bold": True, "color": "FF0000"}},
+    ]))
+
+    assert error is None
+    assert edits[0]["format"] == {"bold": True, "color": "FF0000"}
+
+
+def test_parse_format_drops_unknown_keys_and_bad_types():
+    assert tools._parse_format({"bold": True, "mystery": "x"}) == {"bold": True}
+    assert tools._parse_format({"bold": "yes"}) == {}          # не true/false строкой
+    assert tools._parse_format({"bold": "true"}) == {"bold": True}
+    assert tools._parse_format({"fill": ""}) == {}
+    assert tools._parse_format("не словарь") == {}
+
+
+def test_parse_extra_count_ignores_garbage():
+    assert tools._parse_extra_count("") == 0
+    assert tools._parse_extra_count(None) == 0
+    assert tools._parse_extra_count("не число") == 0
+    assert tools._parse_extra_count("-5") == 0
+    assert tools._parse_extra_count("3") == 3
 
 
 # ---------------------------------------------------------------------------- файлы

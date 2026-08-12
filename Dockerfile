@@ -5,6 +5,12 @@ WORKDIR /app
 # poppler-utils — рендер страниц PDF (pdf2image, get_page_screenshot).
 # tesseract-ocr(-rus) — распознавание сканов (ocr_instruction).
 # curl/ca-certificates — только для загрузки officecli ниже, apt-пакета для него нет.
+# libicu-dev — без него officecli (self-contained .NET) падает при старте с невнятной
+# ошибкой Globalization/ICU. На практике libicu уже тянется транзитивно через poppler/
+# tesseract, но зависимость от чужого пакета — случайность: уберут их из списка выше —
+# officecli молча сломается. Ставим явно; -dev, а не голый рантайм-пакет, потому что имя
+# версионного рантайм-пакета (libicu76 и т.п.) меняется при каждом мажорном апдейте ICU
+# в Debian, а libicu-dev как мета-зависимость тянет актуальную версию без ручного пиннинга.
 # Отдельный ffmpeg не нужен: faster-whisper тянет его внутри PyAV (см. README «Расшифровка видео»).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -13,6 +19,7 @@ RUN apt-get update && \
         tesseract-ocr-rus \
         curl \
         ca-certificates \
+        libicu-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # officecli (github.com/iOfficeAI/OfficeCLI) — движок заполнения docx/xlsx/pptx, см.

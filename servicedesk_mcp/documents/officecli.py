@@ -18,6 +18,13 @@ path-адресацию OfficeCLI (/body/p[N], /Sheet1/A1, /slide[N]/shape[M]) �
 replay нужных пунктов `batch`'ем на новую (у officecli нет отдельной команды
 «duplicate row»); текстовые props при этом отбрасываются, как и раньше — «Итого» не
 должно размножиться.
+
+Форматирование (bold/italic/underline/color/fill) — имена свойств у officecli почти
+совпадают между docx run и pptx run (проверено вживую), но не везде: заливка текста
+(«highlight») у Word — это именованные цвета («yellow», не HEX), а у PowerPoint текстового
+хайлайта нет вовсе. Поэтому в `edits_json` — свои нейтральные имена, транслируются в
+имена свойств конкретного формата внутри модуля; то, что формат не поддерживает, уходит в
+warnings, а не молча пропадает и не считается «адрес не найден» (`unknown`).
 """
 import logging
 import os
@@ -28,7 +35,9 @@ from typing import List, Optional, Tuple
 
 from ..config import (
     MAP_TEXT_LIMIT,
+    MAX_EXTRA_PARAGRAPHS,
     MAX_EXTRA_ROWS,
+    MAX_EXTRA_SLIDES,
     MAX_MAP_PARAGRAPHS,
     MAX_MAP_SHAPES_PER_SLIDE,
     MAX_MAP_SHEET_COLUMNS,
@@ -116,18 +125,61 @@ def _looks_empty(text: str) -> bool:
 
 
 # ------------------------------------------------------------------------- run-уровень
-def _set_first_run_text(doc, node_path: str, value: str) -> None:
-    """Пишет текст в первый run узла (абзац Word или текстовый бокс PowerPoint), лишние
-    runs удаляет. Аналог word.py::_set_paragraph_text, только через officecli: `set
-    …/r[1] --prop text=…` меняет текст, не трогая оформление рана — проверено на реальном
-    бинарнике (в отличие от абзацного шортката `--prop text=`, который создаёт новый ран
-    с нуля)."""
+# Свои нейтральные имена в edits_json → имена свойств run у officecli. bold/italic/
+# underline/color совпадают дословно у docx и pptx (проверено вживую): один словарь на
+# оба формата. Заливка текста («highlight» у Word) — отдельный случай, см. ниже.
+_RUN_FORMAT_KEYS = ("bold", "italic", "underline", "color")
+
+# officecli принимает только эти именованные цвета для highlight — HEX не поддерживает.
+_HIGHLIGHT_COLORS = {
+    "yellow", "green", "cyan", "magenta", "blue", "red",
+    "darkblue", "darkcyan", "darkgreen", "darkmagenta", "darkred", "darkyellow",
+    "darkgray", "lightgray", "black", "white",
+}
+
+
+def _run_format_props(fmt: dict, supports_fill: bool, label: str, warnings: List[str]) -> dict:
+    """Транслирует наш словарь format в --prop для set на run. Свойство, которое формат
+    не поддерживает, уходит в warnings — не в unknown (это не «адрес не найден») и не
+    молча теряется."""
+    props: dict = {}
+    for key in _RUN_FORMAT_KEYS:
+        if key in fmt:
+            value = fmt[key]
+            props[key] = "true" if value is True else "false" if value is False else str(value)
+    if "fill" in fmt:
+        if not supports_fill:
+            warnings.append(f"заливка текста не поддерживается для {label} — проигнорирована")
+        else:
+            named = str(fmt["fill"]).strip().lower()
+            if named not in _HIGHLIGHT_COLORS:
+                warnings.append(
+                    f"заливка «{fmt['fill']}» для {label} не применена: доступны только "
+                    f"именованные цвета ({', '.join(sorted(_HIGHLIGHT_COLORS))}), не HEX"
+                )
+            else:
+                props["highlight"] = named
+    return props
+
+
+def _set_first_run_text(doc, node_path: str, value: str, format: Optional[dict] = None,
+                        supports_fill: bool = True, label: str = "",
+                        warnings: Optional[List[str]] = None) -> None:
+    """Пишет текст (и, если задан, формат) в первый run узла (абзац Word или текстовый
+    бокс PowerPoint), лишние runs удаляет. Аналог word.py::_set_paragraph_text, только
+    через officecli: `set …/r[1] --prop text=…` меняет текст, не трогая остальное
+    оформление рана — проверено на реальном бинарнике (в отличие от абзацного/шейпового
+    шортката `--prop text=`, который создаёт новый ран с нуля и это оформление теряет)."""
+    props = {"text": value}
+    if format:
+        props.update(_run_format_props(format, supports_fill, label, warnings if warnings is not None else []))
+
     node = _cmd(doc, command="get", path=node_path, depth=1)
     runs = [c for c in (node["results"][0].get("children") or []) if c.get("type") == "run"]
     if not runs:
-        _cmd(doc, command="add", parent=node_path, type="run", props={"text": value})
+        _cmd(doc, command="add", parent=node_path, type="run", props=props)
         return
-    _cmd(doc, command="set", path=f"{node_path}/r[1]", props={"text": value})
+    _cmd(doc, command="set", path=f"{node_path}/r[1]", props=props)
     for _ in range(len(runs) - 1):
         # Каждое удаление сдвигает нумерацию: r[2] после первого remove — это бывший r[3].
         _cmd(doc, command="remove", path=f"{node_path}/r[2]")
@@ -231,10 +283,13 @@ def _clone_last_row(doc, table_index: int) -> None:
         doc.batch(clone_items)
 
 
-def _apply_edits_docx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tuple[List[str], List[str]]:
+def _apply_edits_docx(doc, edits: List[dict], extra_rows: Optional[dict],
+                      extra_paragraphs: int = 0, extra_slides: int = 0) -> Tuple[List[str], List[str]]:
     warnings: List[str] = []
+    if extra_slides:
+        warnings.append("добавление слайдов поддерживается только в PowerPoint")
 
-    # Строки добавляем до правок: адресов новых строк до этого ещё не существует.
+    # Строки и абзацы добавляем до правок: адресов новых мест до этого ещё не существует.
     for raw_index, count in (extra_rows or {}).items():
         t_index = int(str(raw_index).lstrip("t"))
         count = min(int(count), MAX_EXTRA_ROWS)
@@ -248,10 +303,16 @@ def _apply_edits_docx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tup
         except ValueError:
             warnings.append(f"таблица t{t_index} пуста — копировать нечего, строки не добавлены")
 
+    for _ in range(min(int(extra_paragraphs or 0), MAX_EXTRA_PARAGRAPHS)):
+        _cmd(doc, command="add", parent="/body", type="paragraph")
+
     body_children = _docx_body_children(doc)
     # /body/p[N] и /body/tbl[N] у officecli — per-type порядковые номера (см. build_map),
     # не позиция среди всех детей body: считаем количество каждого типа для проверки границ,
     # а адрес строим прямо по номеру из target (+1 — officecli считает с единицы).
+    # body_children уже прочитан ПОСЛЕ цикла добавления абзацев выше — новые абзацы в нём
+    # учтены, отдельно прибавлять extra_paragraphs здесь не нужно (иначе паразитный сдвиг
+    # границы и обращение к несуществующему p[N] без защиты try/except ниже).
     paragraph_count = sum(1 for c in body_children if c.get("type") == "paragraph")
     table_count = sum(1 for c in body_children if c.get("type") == "table")
 
@@ -259,6 +320,7 @@ def _apply_edits_docx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tup
     for edit in edits:
         target = str(edit.get("target", "")).strip()
         value = str(edit.get("value", ""))
+        fmt = edit.get("format") or {}
 
         match = PARAGRAPH_TARGET_RE.match(target)
         if match:
@@ -266,7 +328,11 @@ def _apply_edits_docx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tup
             if index >= paragraph_count:
                 unknown.append(target)
                 continue
-            _set_first_run_text(doc, f"/body/p[{index + 1}]", value)
+            try:
+                _set_first_run_text(doc, f"/body/p[{index + 1}]", value, format=fmt,
+                                    supports_fill=True, label=target, warnings=warnings)
+            except RuntimeError:
+                unknown.append(target)
             continue
 
         match = CELL_TARGET_RE.match(target)
@@ -280,7 +346,8 @@ def _apply_edits_docx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tup
             continue
         try:
             cell_path = f"/body/tbl[{t_index + 1}]/tr[{r_index + 1}]/tc[{c_index + 1}]"
-            _set_first_run_text(doc, f"{cell_path}/p[1]", value)
+            _set_first_run_text(doc, f"{cell_path}/p[1]", value, format=fmt,
+                                supports_fill=True, label=target, warnings=warnings)
         except RuntimeError:
             unknown.append(target)
 
@@ -410,7 +477,27 @@ def _anchor_of_merged(doc, sheet_name: str, coordinate: str) -> str:
     return coordinate
 
 
-def _apply_edits_xlsx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tuple[List[str], List[str]]:
+# Ячейка xlsx — не run, а самостоятельный элемент со своими прямыми prop-именами (не
+# «первый ран», как в Word/PowerPoint): font.bold/font.italic/font.color/fill применяются
+# сразу на весь текст ячейки. Бинарный (bare) "color" на ячейке officecli отклоняет —
+# двусмысленно с фоном ("fill"), поэтому только font.color.
+def _cell_format_props(fmt: dict) -> dict:
+    props: dict = {}
+    if "bold" in fmt:
+        props["font.bold"] = "true" if fmt["bold"] else "false"
+    if "italic" in fmt:
+        props["font.italic"] = "true" if fmt["italic"] else "false"
+    if "underline" in fmt:
+        props["underline"] = "single" if fmt["underline"] else "none"
+    if "color" in fmt:
+        props["font.color"] = str(fmt["color"])
+    if "fill" in fmt:
+        props["fill"] = str(fmt["fill"])
+    return props
+
+
+def _apply_edits_xlsx(doc, edits: List[dict], extra_rows: Optional[dict],
+                      extra_paragraphs: int = 0, extra_slides: int = 0) -> Tuple[List[str], List[str]]:
     """В отличие от openpyxl, officecli диаграммы при пересохранении НЕ теряет — проверено
     эмпирически (BarChart переживает apply_edits) и подтверждается тем, что officecli
     читает/пишет chart и picture как полноценные элементы схемы (`officecli help xlsx
@@ -432,13 +519,19 @@ def _apply_edits_xlsx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tup
         coordinate = coordinate.upper()
         try:
             coordinate = _anchor_of_merged(doc, sheet_name, coordinate)
-            _cmd(doc, command="set", path=f"/{sheet_name}/{coordinate}", props=_coerce_props(value))
+            props = _coerce_props(value)
+            props.update(_cell_format_props(edit.get("format") or {}))
+            _cmd(doc, command="set", path=f"/{sheet_name}/{coordinate}", props=props)
         except RuntimeError:
             unknown.append(target)
 
     if extra_rows:
         warnings.append("добавление строк поддерживается только в Word; в Excel заполняй "
                         "свободные строки листа по их адресам")
+    if extra_paragraphs:
+        warnings.append("добавление абзацев поддерживается только в Word")
+    if extra_slides:
+        warnings.append("добавление слайдов поддерживается только в PowerPoint")
 
     return unknown, warnings
 
@@ -484,10 +577,24 @@ def _build_map_pptx(doc) -> str:
     return "\n".join(lines)
 
 
-def _apply_edits_pptx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tuple[List[str], List[str]]:
+def _apply_edits_pptx(doc, edits: List[dict], extra_rows: Optional[dict],
+                      extra_paragraphs: int = 0, extra_slides: int = 0) -> Tuple[List[str], List[str]]:
     warnings: List[str] = []
     if extra_rows:
         warnings.append("добавление строк не поддерживается в PowerPoint")
+    if extra_paragraphs:
+        warnings.append("добавление абзацев поддерживается только в Word")
+
+    # Слайды добавляем до правок — как строки таблицы в Word: адресов новых мест до этого
+    # ещё не существует. Каждый новый слайд получает один пустой текстовый объект (sh0) —
+    # у officecli нет отдельного add --type slide-with-content, а слайд без единого шейпа
+    # был бы неадресуемым (в отличие от нового абзаца Word — тот сразу пишущийся элемент).
+    presentation = _cmd(doc, command="get", path="/", depth=1)
+    slide_count = len(presentation["results"][0].get("children") or [])
+    for _ in range(min(int(extra_slides or 0), MAX_EXTRA_SLIDES)):
+        slide_count += 1
+        _cmd(doc, command="add", parent="/", type="slide")
+        _cmd(doc, command="add", parent=f"/slide[{slide_count}]", type="shape")
 
     presentation = _cmd(doc, command="get", path="/", depth=1)
     slides = presentation["results"][0].get("children") or []
@@ -496,6 +603,7 @@ def _apply_edits_pptx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tup
     for edit in edits:
         target = str(edit.get("target", "")).strip()
         value = str(edit.get("value", ""))
+        fmt = edit.get("format") or {}
 
         match = SHAPE_TARGET_RE.match(target)
         if not match:
@@ -518,7 +626,8 @@ def _apply_edits_pptx(doc, edits: List[dict], extra_rows: Optional[dict]) -> Tup
             paragraphs = [c for c in (para_node["results"][0].get("children") or []) if c.get("type") == "paragraph"]
             if not paragraphs:
                 _cmd(doc, command="add", parent=shape_path, type="paragraph")
-            _set_first_run_text(doc, f"{shape_path}/paragraph[1]", value)
+            _set_first_run_text(doc, f"{shape_path}/paragraph[1]", value, format=fmt,
+                                supports_fill=False, label=target, warnings=warnings)
         except RuntimeError:
             unknown.append(target)
 
@@ -543,10 +652,13 @@ def build_map(path: str) -> str:
         doc.close()
 
 
-def apply_edits(path: str, output: str, edits: List[dict],
-                extra_rows: Optional[dict] = None) -> Tuple[List[str], List[str]]:
+def apply_edits(path: str, output: str, edits: List[dict], extra_rows: Optional[dict] = None,
+                extra_paragraphs: int = 0, extra_slides: int = 0) -> Tuple[List[str], List[str]]:
     """Применяет правки и сохраняет результат в output (path остаётся нетронутым — как у
-    word.py/excel.py). Возвращает (адреса, которых в документе нет; предупреждения)."""
+    word.py/excel.py). Возвращает (адреса, которых в документе нет; предупреждения).
+
+    extra_rows — только Word (строки таблицы), extra_paragraphs — только Word (абзацы),
+    extra_slides — только PowerPoint; на «чужом» формате параметр не ошибка, а warning."""
     kind = path.rsplit(".", 1)[-1].lower()
     applier = _APPLIERS.get(kind)
     if applier is None:
@@ -556,7 +668,7 @@ def apply_edits(path: str, output: str, edits: List[dict],
     shutil.copyfile(path, output)
     doc = _open(output)
     try:
-        unknown, warnings = applier(doc, edits, extra_rows)
+        unknown, warnings = applier(doc, edits, extra_rows, extra_paragraphs, extra_slides)
         _cmd(doc, command="save")
     finally:
         doc.close()

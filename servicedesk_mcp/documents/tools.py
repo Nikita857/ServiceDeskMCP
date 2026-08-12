@@ -45,9 +45,20 @@ FILL_DESCRIPTION = (
     "карты (p{абзац}, t{таблица}:r{строка}:c{колонка} для Word; «Лист!A1» для Excel; "
     "s{слайд}:sh{объект} для PowerPoint), а value — ПОЛНЫЙ новый текст этого места вместе "
     "с подписью поля. "
+    "Правка может нести необязательный format — {\"bold\": true, \"italic\": true, "
+    "\"underline\": true, \"color\": \"FF0000\", \"fill\": \"yellow\"} — оформление, "
+    "поверх текста этого места. Что формат не поддерживает (например, HEX-заливка текста "
+    "в Word — там только именованные цвета, или любая заливка в PowerPoint), уйдёт в "
+    "предупреждение, а не молча пропадёт. "
     "output_name — имя итогового файла без расширения, необязательно. "
     "extra_rows_json — только для Word: {\"t0\": 3} добавит 3 строки в конец таблицы t0, "
     "если позиций больше, чем строк в бланке. "
+    "extra_paragraphs_json — только для Word: число, сколько новых пустых абзацев "
+    "добавить в конец документа. Новые абзацы сразу адресуемы как pN — следующие номера "
+    "после последнего абзаца из карты, заполняй их в этом же вызове через edits_json. "
+    "extra_slides_json — только для PowerPoint: число, сколько новых слайдов добавить в "
+    "конец презентации. У каждого нового слайда один пустой текстовый объект (sh0) — "
+    "адресуй его как s{номер нового слайда}:sh0 в этом же вызове через edits_json. "
     "ВАЖНО: каждый вызов заполняет ЧИСТЫЙ исходный бланк, а не результат предыдущего "
     "вызова. Если нужно что-то исправить или дозаполнить, передай ПОЛНЫЙ набор правок "
     "заново, включая те, что уже отправлял, — иначе прежние данные в документ не попадут."
@@ -91,8 +102,48 @@ def _parse_edits(raw) -> Tuple[List[dict], Optional[str]]:
         if len(value) > MAX_EDIT_VALUE_LENGTH:
             return [], (f"Значение для {item['target']} слишком длинное "
                         f"({len(value)} символов, предел {MAX_EDIT_VALUE_LENGTH}).")
-        edits.append({"target": str(item["target"]).strip(), "value": value})
+        edits.append({
+            "target": str(item["target"]).strip(),
+            "value": value,
+            "format": _parse_format(item.get("format")),
+        })
     return edits, None
+
+
+_FORMAT_BOOL_KEYS = ("bold", "italic", "underline")
+_FORMAT_STR_KEYS = ("color", "fill")
+
+
+def _parse_format(raw) -> dict:
+    """Чистит необязательный блок format у правки ({"bold": true, "color": "FF0000", ...}).
+    Неизвестные ключи и кривые типы отбрасываются молча, без ошибки: format — необязательное
+    украшение поверх текста, опечатка в нём не должна ронять всю правку."""
+    if not isinstance(raw, dict):
+        return {}
+    result: dict = {}
+    for key in _FORMAT_BOOL_KEYS:
+        if key not in raw:
+            continue
+        value = raw[key]
+        if isinstance(value, bool):
+            result[key] = value
+        elif isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            result[key] = value.strip().lower() == "true"
+    for key in _FORMAT_STR_KEYS:
+        if raw.get(key) not in (None, ""):
+            result[key] = str(raw[key]).strip()
+    return result
+
+
+def _parse_extra_count(raw) -> int:
+    """extra_paragraphs_json/extra_slides_json — просто число новых мест. Кривое значение
+    не должно ронять заполнение — молча превращается в 0, как кривой extra_rows_json ниже."""
+    if raw in (None, ""):
+        return 0
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _parse_extra_rows(raw) -> dict:
@@ -149,8 +200,9 @@ def inspect_document(token: str, file_id: int) -> str:
             f"попадёт, дождись подтверждения и вызови fill_document.")
 
 
-def fill_document(token: str, file_id: int, edits_json: str,
-                  output_name: str = "", extra_rows_json: str = "") -> str:
+def fill_document(token: str, file_id: int, edits_json: str, output_name: str = "",
+                  extra_rows_json: str = "", extra_paragraphs_json: str = "",
+                  extra_slides_json: str = "") -> str:
     auth, problem = resolve_auth(token)
     if problem:
         logger.warning("fill_document: не удалось собрать аутентификацию")
@@ -173,7 +225,8 @@ def fill_document(token: str, file_id: int, edits_json: str,
 
     try:
         unknown, warnings = module.apply_edits(
-            path, output_path, edits, _parse_extra_rows(extra_rows_json)
+            path, output_path, edits, _parse_extra_rows(extra_rows_json),
+            _parse_extra_count(extra_paragraphs_json), _parse_extra_count(extra_slides_json),
         )
     except RuntimeError as e:
         logger.error("fill_document: окружение не готово: %s", e)
@@ -236,7 +289,8 @@ FILL_TEMPLATE_DESCRIPTION = (
     "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
     "conversation_id — номер этого диалога из системного промпта, передавать как есть. "
     "template_name — точное имя файла из list_document_templates. "
-    "edits_json, output_name, extra_rows_json — как у fill_document (см. его описание)."
+    "edits_json, output_name, extra_rows_json, extra_paragraphs_json, extra_slides_json — "
+    "как у fill_document (см. его описание)."
 )
 
 
@@ -275,7 +329,8 @@ def inspect_template(template_name: str) -> str:
 
 
 def fill_template(token: str, conversation_id: int, template_name: str, edits_json: str,
-                  output_name: str = "", extra_rows_json: str = "") -> str:
+                  output_name: str = "", extra_rows_json: str = "",
+                  extra_paragraphs_json: str = "", extra_slides_json: str = "") -> str:
     # conversation_id здесь нужен не для аутентификации, а как параметр самого запроса:
     # шаблон лежит на диске сервера, вложения пользователя нет, и бэкенду нечего резолвить
     # как sourceFileId. Личность по-прежнему определяет только токен хода.
@@ -299,7 +354,8 @@ def fill_template(token: str, conversation_id: int, template_name: str, edits_js
 
     try:
         unknown, warnings = module.apply_edits(
-            filepath, output_path, edits, _parse_extra_rows(extra_rows_json)
+            filepath, output_path, edits, _parse_extra_rows(extra_rows_json),
+            _parse_extra_count(extra_paragraphs_json), _parse_extra_count(extra_slides_json),
         )
     except RuntimeError as e:
         logger.error("fill_template: окружение не готово: %s", e)
