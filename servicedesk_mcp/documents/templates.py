@@ -37,11 +37,17 @@ def resolve_template(filename: str) -> Tuple[Optional[str], Optional[str]]:
                       f"Список доступных — list_document_templates().")
 
     if not filepath.lower().endswith(DOCUMENT_EXTENSIONS):
-        return None, f"Шаблон «{safe_filename}» не .docx и не .xlsx — заполнение недоступно."
+        return None, (f"Шаблон «{safe_filename}» не .docx, не .xlsx и не .pptx — "
+                      f"заполнение недоступно.")
 
     return filepath, None
 
 
 def detect_template_kind(filepath: str) -> str:
-    """docx/xlsx уже проверены в resolve_template — здесь просто читаем расширение."""
-    return "docx" if filepath.lower().endswith(".docx") else "xlsx"
+    """docx/xlsx/pptx уже проверены в resolve_template — здесь просто читаем расширение."""
+    lower = filepath.lower()
+    if lower.endswith(".docx"):
+        return "docx"
+    if lower.endswith(".pptx"):
+        return "pptx"
+    return "xlsx"

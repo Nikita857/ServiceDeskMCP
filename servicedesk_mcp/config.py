@@ -237,10 +237,16 @@ DOCUMENT_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 CONVERSATION_TITLE_URL_TEMPLATE = f"{API_BASE_URL}/api/v1/agent/conversations/{{conversation_id}}/title"
 CONVERSATION_TITLE_MAX = 250
 
-# .doc и .xls (бинарный формат до Office 2007) не поддерживаются: ни python-docx,
-# ни openpyxl их не читают, для конвертации нужен LibreOffice.
-DOCUMENT_EXTENSIONS = (".docx", ".xlsx")
+# .doc и .xls (бинарный формат до Office 2007) не поддерживаются — движок (officecli)
+# читает только форматы Office Open XML.
+DOCUMENT_EXTENSIONS = (".docx", ".xlsx", ".pptx")
 MAX_DOCUMENT_BYTES = int(os.environ.get("MAX_DOCUMENT_BYTES", 20 * 1024 * 1024))
+
+# officecli (github.com/iOfficeAI/OfficeCLI) — движок заполнения docx/xlsx/pptx, см.
+# documents/officecli.py. Самодостаточный бинарник без Office; по умолчанию берём с PATH —
+# именно туда его кладёт официальный установщик (~/.local/bin на Linux/macOS,
+# %LOCALAPPDATA%\OfficeCLI на Windows), как TESSERACT_CMD выше для tesseract.
+OFFICECLI_BIN = os.environ.get("OFFICECLI_BIN", "officecli")
 
 # Скачанный шаблон живёт в кэше между вызовами: inspect_document и fill_document идут
 # подряд в одном ходе модели и качали бы один и тот же файл дважды.
@@ -261,6 +267,8 @@ MAX_MAP_PARAGRAPHS = 200
 MAX_MAP_TABLE_ROWS = 30
 MAX_MAP_SHEET_ROWS = 60
 MAX_MAP_SHEET_COLUMNS = 30
+MAX_MAP_SLIDES = 60
+MAX_MAP_SHAPES_PER_SLIDE = 30
 MAP_TEXT_LIMIT = 300
 
 # Потолки на одну правку и на пачку: защита от того, что модель вывалит в документ
@@ -268,3 +276,5 @@ MAP_TEXT_LIMIT = 300
 MAX_EDITS_PER_CALL = 500
 MAX_EDIT_VALUE_LENGTH = 5000
 MAX_EXTRA_ROWS = 200
+MAX_EXTRA_PARAGRAPHS = 100
+MAX_EXTRA_SLIDES = 50
