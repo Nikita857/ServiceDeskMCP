@@ -28,9 +28,9 @@ server {
         resolver 127.0.0.11 valid=30s ipv6=off;
         set $dev_target ${DEV_API_HOST}:${DEV_API_PORT};
         proxy_pass https://$dev_target;
-        proxy_set_header Host $dev_target;
+        proxy_set_header Host ${DEV_API_TLS_NAME}:${DEV_API_PORT};
         proxy_ssl_server_name on;
-        proxy_ssl_name ${DEV_API_HOST};
+        proxy_ssl_name ${DEV_API_TLS_NAME};
         proxy_ssl_verify on;
         proxy_ssl_verify_depth 5;
         proxy_ssl_trusted_certificate /etc/nginx/dev/backend-ca.pem;

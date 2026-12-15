@@ -8,6 +8,10 @@ esac
 case "$(echo "$DEV_API_HOST" | tr '[:upper:]' '[:lower:]')" in
     sd.bormash.ru|192.168.0.111|localhost|127.*|backend|mcp-dev|gateway-dev) fail DEV_API_HOST ;;
 esac
+export DEV_API_TLS_NAME="${DEV_API_TLS_NAME:-$DEV_API_HOST}"
+case "$DEV_API_TLS_NAME" in
+    ''|*[!a-zA-Z0-9.-]*|.*|*.) fail DEV_API_TLS_NAME ;;
+esac
 case "$DEV_API_PORT" in
     ''|*[!0-9]*) fail DEV_API_PORT ;;
 esac

@@ -20,6 +20,7 @@ services:
     depends_on: [mcp-dev]
     environment:
       DEV_API_HOST: ${DEV_API_HOST:?Set DEV_API_HOST in .env.dev}
+      DEV_API_TLS_NAME: ${DEV_API_TLS_NAME:-}
       DEV_API_PORT: ${DEV_API_PORT:-2007}
       DEV_MCP_EDGE_KEY: ${DEV_MCP_EDGE_KEY:?Set DEV_MCP_EDGE_KEY in .env.dev}
       NGINX_ENVSUBST_FILTER: ^DEV_

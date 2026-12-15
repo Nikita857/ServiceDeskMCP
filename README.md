@@ -1,8 +1,8 @@
 # servicedesk-mcp
 
 MCP-сервер для ИИ-агента [ServiceDesk](https://github.com/Nikita857/ServiceDesk) —
-самостоятельный сервис, который бэкенд подключает как remote MCP tool (Yandex Cloud
-AI Studio, `ai.agent.mcp.server-url`). Даёт модели три группы инструментов:
+самостоятельный сервис, к которому локальный агент подключается по Streamable HTTP.
+Запуск отдельного экземпляра описан в разделе [MCP DEV](#mcp-dev-на-сервере-с-отдельным-servicedesk).
 
 | Группа | Тулы |
 |---|---|
@@ -276,21 +276,24 @@ python -m pytest -q
 
 ## MCP DEV на сервере с отдельным ServiceDesk
 
-Для тестового MCP используйте отдельную копию репозитория на сервере. Не переключайте
-ветку в каталоге работающего ServiceDesk. Например, из корня существующего репозитория:
+Для тестового MCP достаточно отдельного репозитория. В каталоге рядом с работающим
+ServiceDesk выполните:
 
 ```bash
-git fetch origin feat/ai-diagnostics
-git worktree add --detach ../servicedesk-mcp-dev origin/feat/ai-diagnostics
-cd ../servicedesk-mcp-dev/mcp
+git clone https://github.com/Nikita857/ServiceDeskMCP.git servicedesk-mcp-dev
+cd servicedesk-mcp-dev
 umask 077
 cp -n .env.dev.example .env.dev
 ```
 
 В `.env.dev` укажите:
 
-- `DEV_API_HOST` — DNS-имя локального ServiceDesk, доступное **с сервера**. Укажите
-  имя из сертификата без схемы, пути и порта. Не используйте адрес или DNS-алиас прода.
+- `DEV_API_HOST` — DNS-имя или IPv4 локального ServiceDesk, доступного **с сервера**.
+  Укажите адрес без схемы, пути и порта. Не используйте адрес или DNS-алиас прода.
+- `DEV_API_TLS_NAME` — DNS-имя из сертификата для SNI, проверки сертификата и заголовка
+  Host. Например, если тестовый nginx доступен по IP, а сертификат выдан на
+  `sd.bormash.ru`, укажите IP в `DEV_API_HOST` и `sd.bormash.ru` в `DEV_API_TLS_NAME`.
+  Шлюз подключается по `DEV_API_HOST`. Если имена совпадают, оставьте это поле пустым.
 - `DEV_API_PORT` — HTTPS-порт этого ServiceDesk, например `2007` или `443`.
 - `DEV_TLS_DIR` — абсолютный путь на сервере к каталогу с `fullchain.pem` и
   `privkey.pem` для `sd.bormash.ru`. Оба файла монтируются только для чтения.
@@ -299,7 +302,7 @@ cp -n .env.dev.example .env.dev
 - `DEV_MCP_EDGE_KEY` и `DEV_MCP_SERVICE_KEY` — два отдельных секрета DEV.
   Для каждого выполните `openssl rand -hex 32`. Не используйте ключи продакшена.
 
-Запуск из каталога `mcp` на сервере:
+Запуск из каталога с `compose.dev.yml` на сервере:
 
 ```bash
 dev() { docker compose -p servicedesk-mcp-dev --env-file .env.dev -f compose.dev.yml "$@"; }
@@ -340,6 +343,5 @@ ServiceDesk откройте чат и дождитесь зелёной точ�
 `X-MCP-Edge-Key`, и действующий Bearer от этого ServiceDesk. Служебный ключ
 хранится только на серверной стороне. Поддержки входа через OAuth в этом профиле нет.
 
-Для остановки используйте `dev down` без `-v`. Для обновления отдельной рабочей
-копии выполните `git fetch origin feat/ai-diagnostics`, затем
-`git switch --detach origin/feat/ai-diagnostics` и `dev up -d --build`.
+Для остановки используйте `dev down` без `-v`. Для обновления отдельного репозитория
+на ветке `main` выполните `git pull --ff-only` и `dev up -d --build`.
