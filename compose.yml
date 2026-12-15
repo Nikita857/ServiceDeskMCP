@@ -33,7 +33,7 @@ services:
       - servicedesk-net
     restart: unless-stopped
 
-  # TLS-терминация и заголовок-авторизация перед сырым FastMCP/SSE (у него самого auth
+  # TLS-терминация и заголовок-авторизация перед сырым FastMCP (у него самого auth
   # нет — см. README «Docker»). Независим от backend/nginx: свой контейнер, свой домен-порт,
   # деплоится и перезапускается вместе с этим стеком, backend не трогает.
   mcp-nginx:

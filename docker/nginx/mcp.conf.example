@@ -4,7 +4,7 @@
 # контейнера нет, compose монтирует этот файл напрямую в /etc/nginx/conf.d/mcp.conf.
 #
 # Edge для внешнего MCP-сервера: TLS-терминация + проверка заголовка авторизации перед
-# проксированием на сырой FastMCP/SSE (без встроенной auth, см. README «Docker»).
+# проксированием на сырой FastMCP (без встроенной auth, см. README «Docker»).
 # То же значение секрета нужно прописать в Yandex AI Studio при регистрации внешнего
 # MCP-сервера (MCP Hub → Token-based auth, заголовок X-MCP-Edge-Key).
 # Дефолтный map_hash_bucket_size (обычно 32/64) не влезает под длинный секрет в
@@ -56,8 +56,8 @@ server {
         # иначе браузер видит "голый" отказ без Access-Control-Allow-Origin и репортит
         # это как CORS-ошибку, маскируя настоящую причину (см. README).
         add_header Access-Control-Allow-Origin $cors_origin always;
-        add_header Access-Control-Allow-Headers "X-MCP-Edge-Key, Content-Type" always;
-        add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+        add_header Access-Control-Allow-Headers "X-MCP-Edge-Key, Content-Type, MCP-Protocol-Version, MCP-Session-Id, Last-Event-ID" always;
+        add_header Access-Control-Allow-Methods "GET, POST, DELETE, OPTIONS" always;
         add_header Vary Origin always;
 
         if ($request_method = OPTIONS) {

@@ -36,18 +36,20 @@ pip install -e ".[dev,documents]"      # плюс заполнение блан�
 servicedesk-mcp          # либо python -m servicedesk_mcp.server
 ```
 
-Транспорт — SSE. Адрес сервера прописывается бэкенду в `AI_AGENT_MCP_URL`.
+Основной транспорт — Streamable HTTP, URL `https://sd.bormash.ru/mcp`. Ответы JSON, без хранения HTTP-сессии. Для старых клиентов сохранены `/sse` и `/messages/`. Оба транспорта требуют `X-MCP-Edge-Key` на nginx.
+
+Сначала обновите MCP и перенесите изменения CORS из примера в рабочий конфиг nginx, затем обновите backend. Для локального агента задайте `AI_AGENT_LOCAL_MCP_BASE_URL=https://sd.bormash.ru` без пути и `AI_AGENT_LOCAL_MCP_EDGE_KEY` через секреты окружения. Клиент добавляет `/mcp` сам. `AI_AGENT_MCP_URL` относится к отдельному каналу Hub и не меняется.
 
 ## Docker
 
 Стек — два независимых от backend контейнера:
 
-1. **mcp** (`servicedesk-mcp`, uvicorn/SSE) — слушает `0.0.0.0:8001` внутри
+1. **mcp** (`servicedesk-mcp`, uvicorn) — слушает `0.0.0.0:8001` внутри
    контейнера, но порт наружу не публикуется вообще — достать его может только
    `mcp-nginx` по DNS-имени сервиса внутри docker-сети.
 2. **mcp-nginx** (`nginx:alpine`) — единственное, что видно снаружи: терминирует TLS
    и перед проксированием на `mcp:8001` проверяет заголовок `X-MCP-Edge-Key`, иначе
-   отдаёт 401. У сырого FastMCP/SSE своей авторизации нет — весь периметр здесь.
+   отдаёт 401. У сырого FastMCP своей авторизации нет — весь периметр здесь.
 
 > Раньше эту роль играл `mcpo` (SSE → OpenAPI/REST), но Yandex AI Studio (что
 > MCP Hub, что прямой `server_url` в Responses API) говорит с сервером именно по

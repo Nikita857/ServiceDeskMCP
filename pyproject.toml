@@ -7,7 +7,9 @@ dependencies = [
     # Верхняя граница обязательна: в mcp 2.0 FastMCP вынесен в отдельный пакет, и
     # `from mcp.server.fastmcp import FastMCP` там больше не работает — свежая установка
     # по «mcp>=1.2» подтягивает 2.0 и роняет сервер на импорте.
-    "mcp>=1.2,<2",
+    "mcp>=1.26,<2",
+    "uvicorn>=0.31",
+    "starlette>=0.40",
     "pypdf>=5.0",
     "pillow>=10.0",
     "pdf2image>=1.17",

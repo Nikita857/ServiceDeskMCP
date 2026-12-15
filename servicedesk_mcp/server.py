@@ -3,6 +3,8 @@ import logging
 import os
 import sys
 
+import uvicorn
+from starlette.applications import Starlette
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
@@ -32,6 +34,9 @@ def build_server() -> FastMCP:
         "ServiceDesk Instructions Server",
         host=MCP_HOST,
         port=MCP_PORT,
+        stateless_http=True,
+        json_response=True,
+        streamable_http_path="/mcp",
         transport_security=TransportSecuritySettings(
             allowed_hosts=["sd.bormash.ru", "127.0.0.1:*", "localhost:*"],
             allowed_origins=["https://sd.bormash.ru"],
@@ -46,6 +51,14 @@ def build_server() -> FastMCP:
     document_tools.register(mcp)
     datetime_tool.register(mcp)
     return mcp
+
+
+def build_app() -> Starlette:
+    server = build_server()
+    # The outer app owns the Streamable HTTP session manager lifespan.
+    app = server.streamable_http_app()
+    app.mount("/", server.sse_app())
+    return app
 
 
 def main() -> None:
@@ -68,9 +81,8 @@ def main() -> None:
     if not os.path.isdir(BASE_DIR):
         logger.warning("Instructions directory does not exist: %s", BASE_DIR)
 
-    server = build_server()
     logger.info("Listening on %s:%s", MCP_HOST, MCP_PORT)
-    server.run(transport="sse")
+    uvicorn.run(build_app(), host=MCP_HOST, port=MCP_PORT)
 
 
 if __name__ == "__main__":
