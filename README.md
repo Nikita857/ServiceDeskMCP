@@ -273,3 +273,73 @@ python -m pytest -q
 распознавания — недостающие зависимости подменяются заглушками в `conftest.py`, а тесты,
 которым нужен настоящий сервер, скипаются. Половина «инструкций» тестами не покрыта:
 менять её без ручной проверки на машине с poppler нельзя.
+
+## MCP DEV на сервере с отдельным ServiceDesk
+
+Для тестового MCP используйте отдельную копию репозитория на сервере. Не переключайте
+ветку в каталоге работающего ServiceDesk. Например, из корня существующего репозитория:
+
+```bash
+git fetch origin feat/ai-diagnostics
+git worktree add --detach ../servicedesk-mcp-dev origin/feat/ai-diagnostics
+cd ../servicedesk-mcp-dev/mcp
+umask 077
+cp -n .env.dev.example .env.dev
+```
+
+В `.env.dev` укажите:
+
+- `DEV_API_HOST` — DNS-имя локального ServiceDesk, доступное **с сервера**. Укажите
+  имя из сертификата без схемы, пути и порта. Не используйте адрес или DNS-алиас прода.
+- `DEV_API_PORT` — HTTPS-порт этого ServiceDesk, например `2007` или `443`.
+- `DEV_TLS_DIR` — абсолютный путь на сервере к каталогу с `fullchain.pem` и
+  `privkey.pem` для `sd.bormash.ru`. Оба файла монтируются только для чтения.
+- `DEV_API_CA_FILE` — путь к набору доверенных CA на сервере для проверки сертификата
+  локального ServiceDesk. Если используется свой УЦ, укажите PEM его цепочки доверия.
+- `DEV_MCP_EDGE_KEY` и `DEV_MCP_SERVICE_KEY` — два отдельных секрета DEV.
+  Для каждого выполните `openssl rand -hex 32`. Не используйте ключи продакшена.
+
+Запуск из каталога `mcp` на сервере:
+
+```bash
+dev() { docker compose -p servicedesk-mcp-dev --env-file .env.dev -f compose.dev.yml "$@"; }
+dev config -q
+dev up -d --build
+dev ps
+dev exec gateway-dev nginx -t
+dev logs --tail=30 gateway-dev mcp-dev
+```
+
+Открывайте TCP 8443 только для нужных сетей. У проекта свои тома данных и кэша.
+При первом запуске инструкции и шаблоны отсутствуют. Копии тестовых файлов можно
+положить в `/app/data/instructions`, `/app/data/instructions_images`, `/app/data/videos`
+и `/app/data/document_templates` контейнера `mcp-dev`. Пользователь `mcp` должен
+иметь доступ к этим файлам. Модели распознавания видео нужно подготовить заранее,
+поскольку контейнер Python подключён только к внутренней сети.
+
+На локальном бэкенде с провайдером `local` настройте:
+
+```dotenv
+AI_AGENT_LOCAL_MCP_BASE_URL=https://sd.bormash.ru:8443
+AI_AGENT_LOCAL_MCP_EDGE_KEY=<значение DEV_MCP_EDGE_KEY>
+AI_AGENT_MCP_SERVICE_KEY=<значение DEV_MCP_SERVICE_KEY>
+```
+
+Перезапустите локальный бэкенд с новыми переменными. Для проверки из локального
+ServiceDesk откройте чат и дождитесь зелёной точки и замка. Запросите текущую
+дату через инструмент и список категорий из тестовой базы.
+
+Внешние адреса — `https://sd.bormash.ru:8443/mcp` и `https://sd.bormash.ru:8443/health/auth`.
+Их обслуживает `gateway-dev`. Внутри сети DEV обмен Python и nginx идёт по HTTP.
+У nginx отдельный неопубликованный порт 8081 для запросов Python к `/api/v1/`.
+Дальше nginx подключается по HTTPS к указанному DEV-бэкенду с проверкой сертификата.
+При недоступности локального бэкенда переключения на прод нет.
+
+Все клиенты одного экземпляра используют **один** ServiceDesk для выдачи и проверки
+токенов хода. Для вызова инструмента стороннему клиенту нужны и заголовок
+`X-MCP-Edge-Key`, и действующий Bearer от этого ServiceDesk. Служебный ключ
+хранится только на серверной стороне. Поддержки входа через OAuth в этом профиле нет.
+
+Для остановки используйте `dev down` без `-v`. Для обновления отдельной рабочей
+копии выполните `git fetch origin feat/ai-diagnostics`, затем
+`git switch --detach origin/feat/ai-diagnostics` и `dev up -d --build`.

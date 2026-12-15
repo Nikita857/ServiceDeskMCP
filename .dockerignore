@@ -4,6 +4,10 @@ __pycache__
 *.pyc
 tests
 .venv
+.env*
+data/
+data-dev/
+docker/nginx/
 my_app_instructions
 my_app_instructions_images
 my_app_videos

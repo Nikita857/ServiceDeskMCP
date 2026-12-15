@@ -21,6 +21,10 @@ data/
 .vscode/
 
 .env
+.env.dev
+!.env.dev.example
+data-dev/
+docker/nginx/dev-ca.pem
 
 # TLS-сертификат для mcp-nginx (fullchain.pem/privkey.pem) — кладётся вручную, не в git
 docker/nginx/certs/*.pem

@@ -1,0 +1,41 @@
+# Only 443 is published. The service key never enters the template.
+server {
+    listen 443 ssl;
+    server_name sd.bormash.ru;
+    ssl_certificate /etc/nginx/dev/fullchain.pem;
+    ssl_certificate_key /etc/nginx/dev/privkey.pem;
+
+    location / {
+        if ($http_x_mcp_edge_key != "${DEV_MCP_EDGE_KEY}") { return 401; }
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $mcp_target mcp-dev:8001;
+        proxy_pass http://$mcp_target;
+        proxy_set_header Host sd.bormash.ru;
+        proxy_set_header X-MCP-Edge-Key "";
+        proxy_set_header Cookie "";
+        proxy_set_header Connection "";
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+}
+
+# Outbound calls from the private MCP network to the configured DEV backend.
+server {
+    listen 8081;
+    client_max_body_size 100m;
+    location /api/v1/ {
+        resolver 127.0.0.11 valid=30s ipv6=off;
+        set $dev_target ${DEV_API_HOST}:${DEV_API_PORT};
+        proxy_pass https://$dev_target;
+        proxy_set_header Host $dev_target;
+        proxy_ssl_server_name on;
+        proxy_ssl_name ${DEV_API_HOST};
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 5;
+        proxy_ssl_trusted_certificate /etc/nginx/dev/backend-ca.pem;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_read_timeout 65s;
+    }
+}

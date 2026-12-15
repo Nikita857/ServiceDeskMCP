@@ -1,0 +1,57 @@
+name: servicedesk-mcp-dev
+
+services:
+  mcp-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: servicedesk-mcp-dev
+    environment:
+      SERVICEDESK_API_URL: http://gateway-dev:8081
+      MCP_SERVICE_KEY: ${DEV_MCP_SERVICE_KEY:?Set DEV_MCP_SERVICE_KEY in .env.dev}
+    volumes:
+      - dev-data:/app/data
+      - dev-cache:/home/mcp/.cache
+    networks: [private]
+    restart: unless-stopped
+
+  gateway-dev:
+    image: nginx:alpine
+    depends_on: [mcp-dev]
+    environment:
+      DEV_API_HOST: ${DEV_API_HOST:?Set DEV_API_HOST in .env.dev}
+      DEV_API_PORT: ${DEV_API_PORT:-2007}
+      DEV_MCP_EDGE_KEY: ${DEV_MCP_EDGE_KEY:?Set DEV_MCP_EDGE_KEY in .env.dev}
+      NGINX_ENVSUBST_FILTER: ^DEV_
+    entrypoint: ["/bin/sh", "/opt/dev-entrypoint.sh"]
+    volumes:
+      - ./docker/nginx/dev-entrypoint.sh:/opt/dev-entrypoint.sh:ro
+      - ./docker/nginx/dev.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - type: bind
+        source: ${DEV_TLS_DIR:-./docker/nginx/certs}/fullchain.pem
+        target: /etc/nginx/dev/fullchain.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DEV_TLS_DIR:-./docker/nginx/certs}/privkey.pem
+        target: /etc/nginx/dev/privkey.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${DEV_API_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
+        target: /etc/nginx/dev/backend-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - "8443:443"
+    networks: [private, uplink]
+    restart: unless-stopped
+
+networks:
+  private:
+    internal: true
+  uplink: {}
+
+volumes:
+  dev-data: {}
+  dev-cache: {}
