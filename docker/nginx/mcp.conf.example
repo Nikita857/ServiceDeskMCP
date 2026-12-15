@@ -16,6 +16,16 @@ map $http_x_mcp_edge_key $mcp_edge_authorized {
     "REPLACE_WITH_SECRET" 1;
 }
 
+# CORS для браузерных клиентов (например, локальной веб-страницы агента на llama.cpp).
+# Список источников держим явным белым списком, а не "*": последний несовместим с
+# кастомным заголовком авторизации в большинстве браузерных политик и слишком открыт
+# для публичного edge-сервера. Добавить сюда свои origin'ы по мере надобности.
+map $http_origin $cors_origin {
+    default "";
+    "~^https?://localhost(:[0-9]+)?$" $http_origin;
+    "~^https?://127\.0\.0\.1(:[0-9]+)?$" $http_origin;
+}
+
 # Диагностика 421: стандартный access_log не показывает Host/SNI, а именно их
 # рассогласование чаще всего вызывает 421 Misdirected Request.
 log_format mcp_debug 'conn=$connection sni="$ssl_server_name" host="$http_host" '
@@ -42,6 +52,18 @@ server {
     ssl_session_cache off;
 
     location / {
+        # add_header с always нужен, чтобы CORS-заголовки долетали и до 401/OPTIONS —
+        # иначе браузер видит "голый" отказ без Access-Control-Allow-Origin и репортит
+        # это как CORS-ошибку, маскируя настоящую причину (см. README).
+        add_header Access-Control-Allow-Origin $cors_origin always;
+        add_header Access-Control-Allow-Headers "X-MCP-Edge-Key, Content-Type" always;
+        add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+        add_header Vary Origin always;
+
+        if ($request_method = OPTIONS) {
+            return 204;
+        }
+
         if ($mcp_edge_authorized = 0) {
             return 401;
         }
