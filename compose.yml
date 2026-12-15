@@ -12,7 +12,7 @@ services:
     environment:
       # Публичный домен ServiceDesk — mcp обращается к бэкенду так же, как внешний
       # клиент, отдельной docker-сети с бэкендом на уровне API у него нет.
-      SERVICEDESK_API_URL: ${SERVICEDESK_API_URL:-http://sd.bormash.ru}
+      SERVICEDESK_API_URL: ${SERVICEDESK_API_URL:-https://sd.bormash.ru:2007}
     volumes:
       # Каталоги данных — bind-mount с хоста, а не именованные volume: инструкции, видео и
       # шаблоны кладут туда руками, и через volume для этого пришлось бы каждый раз делать
@@ -33,8 +33,8 @@ services:
       - servicedesk-net
     restart: unless-stopped
 
-  # TLS-терминация и заголовок-авторизация перед сырым FastMCP (у него самого auth
-  # нет — см. README «Docker»). Независим от backend/nginx: свой контейнер, свой домен-порт,
+  # TLS и проверка X-MCP-Edge-Key. Bearer проверяет сам MCP.
+  # Независим от backend/nginx: свой контейнер, свой домен-порт,
   # деплоится и перезапускается вместе с этим стеком, backend не трогает.
   mcp-nginx:
     image: nginx:1.27-alpine

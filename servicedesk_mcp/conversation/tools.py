@@ -5,6 +5,7 @@ from typing import Optional
 import httpx
 
 from ..auth import resolve_auth
+from ..auth_middleware import bind_turn
 from ..config import API_TIMEOUT, CONVERSATION_TITLE_MAX, CONVERSATION_TITLE_URL_TEMPLATE
 
 logger = logging.getLogger("servicedesk-mcp")
@@ -14,9 +15,6 @@ SET_TITLE_DESCRIPTION = (
     "(по умолчанию диалог создаётся без названия). Вызывай РОВНО ОДИН РАЗ за весь диалог: "
     "на самом первом сообщении пользователя в новом диалоге. На последующих сообщениях "
     "этого же диалога НЕ вызывай повторно, даже если тема разговора меняется. "
-    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
-    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
-    "conversation_id — номер этого диалога из системного промпта, передавать как есть. "
     f"title — короткое название сути вопроса, 3-6 слов, без кавычек и точки в конце "
     f"(например «Не открывается 1С после обновления»), до {CONVERSATION_TITLE_MAX} символов."
 )
@@ -41,7 +39,7 @@ def set_conversation_title(token: str, conversation_id: int, title: str) -> str:
     except (TypeError, ValueError):
         return f"Номер диалога должен быть числом, получено {conversation_id!r}."
 
-    auth, problem = resolve_auth(token, conv_id)
+    auth, problem = resolve_auth(token)
     if problem:
         logger.warning("set_conversation_title: не удалось собрать аутентификацию")
         return problem
@@ -77,4 +75,4 @@ def set_conversation_title(token: str, conversation_id: int, title: str) -> str:
 
 
 def register(mcp) -> None:
-    mcp.tool(description=SET_TITLE_DESCRIPTION)(set_conversation_title)
+    mcp.tool(description=SET_TITLE_DESCRIPTION)(bind_turn(mcp, set_conversation_title))

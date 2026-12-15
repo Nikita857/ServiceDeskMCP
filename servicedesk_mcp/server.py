@@ -5,11 +5,16 @@ import sys
 
 import uvicorn
 from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+from .introspection import authorization_ready
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from .config import BASE_DIR, IMAGES_DIR, MCP_HOST, MCP_PORT, POPPLER_PATH, TEMPLATES_DIR, TESSERACT_CMD, TESSERACT_LANG, VIDEO_DIR
 from . import datetime_tool
+from .auth_middleware import TurnAuthMiddleware
 from .conversation import tools as conversation_tools
 from .documents import tools as document_tools
 from .instructions import tools as instruction_tools
@@ -53,11 +58,18 @@ def build_server() -> FastMCP:
     return mcp
 
 
+async def auth_health(request: Request) -> Response:
+    ready = await authorization_ready()
+    return Response(status_code=204 if ready else 503, headers={"Cache-Control": "no-store"})
+
+
 def build_app() -> Starlette:
     server = build_server()
     # The outer app owns the Streamable HTTP session manager lifespan.
     app = server.streamable_http_app()
+    app.router.routes.append(Route("/health/auth", auth_health, methods=["GET"]))
     app.mount("/", server.sse_app())
+    app.add_middleware(TurnAuthMiddleware)
     return app
 
 

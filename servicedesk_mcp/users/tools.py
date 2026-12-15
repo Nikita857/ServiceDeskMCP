@@ -3,6 +3,7 @@ import logging
 from typing import Optional
 
 from ..auth import resolve_auth
+from ..auth_middleware import bind_turn
 from ..config import USERS_DIRECTORY_PAGE_SIZE
 from .directory import _format_directory, _load_directory
 
@@ -14,14 +15,11 @@ LIST_USERS_DESCRIPTION = (
     "например «кто у нас директор», «кто работает в бухгалтерии», «есть ли у нас Иванов». "
     f"Отдаёт до {USERS_DIRECTORY_PAGE_SIZE} активных сотрудников; если в компании больше, "
     "в начале ответа будет пометка, что список неполный. "
-    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
-    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
-    "conversation_id — номер этого диалога из системного промпта, передавать как есть."
 )
 
 
 def list_users(token: str, conversation_id: Optional[int] = None) -> str:
-    auth, problem = resolve_auth(token, conversation_id)
+    auth, problem = resolve_auth(token)
     if problem:
         logger.warning("list_users: не удалось собрать аутентификацию")
         return problem
@@ -46,4 +44,4 @@ def list_users(token: str, conversation_id: Optional[int] = None) -> str:
 
 def register(mcp) -> None:
     """Регистрация вынесена из декораторов — см. tickets/tools.py."""
-    mcp.tool(description=LIST_USERS_DESCRIPTION)(list_users)
+    mcp.tool(description=LIST_USERS_DESCRIPTION)(bind_turn(mcp, list_users))

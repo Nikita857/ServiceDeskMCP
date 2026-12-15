@@ -7,6 +7,7 @@ from typing import List, Optional, Tuple
 
 from ..config import MAX_EDIT_VALUE_LENGTH, MAX_EDITS_PER_CALL
 from ..auth import resolve_auth
+from ..auth_middleware import bind_turn
 from . import officecli, templates
 from .files import (
     DocumentError,
@@ -28,8 +29,6 @@ INSPECT_DESCRIPTION = (
     "PowerPoint: адреса мест, куда можно писать, и что в них сейчас написано. Вызывать "
     "ПЕРВЫМ, до fill_document: адреса из этой карты — обязательные аргументы заполнения, "
     "наугад их составлять нельзя. "
-    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
-    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
     "file_id — номер файла из строки «Пользователь приложил файл» в сообщении."
 )
 
@@ -37,8 +36,6 @@ FILL_DESCRIPTION = (
     "Заполняет приложенный документ и возвращает готовый файл пользователю. Вызывать "
     "ТОЛЬКО после inspect_document и после того, как пользователь подтвердил показанные "
     "ему данные. "
-    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
-    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
     "file_id — номер приложенного файла (исходный бланк, не результат). "
     "edits_json — JSON-массив правок вида "
     "[{\"target\": \"p3\", \"value\": \"Заказчик: ООО Ромашка\"}], где target — адрес из "
@@ -285,9 +282,6 @@ FILL_TEMPLATE_DESCRIPTION = (
     "Заполняет ШАБЛОН С СЕРВЕРА (не вложение пользователя) и возвращает готовый файл "
     "пользователю. Вызывать ТОЛЬКО после inspect_template и после того, как пользователь "
     "подтвердил показанные ему данные. "
-    "token — служебный ключ текущего хода из системного промпта, передавать как есть; "
-    "он действует только в этом ответе, значения из прошлых сообщений не подходят. "
-    "conversation_id — номер этого диалога из системного промпта, передавать как есть. "
     "template_name — точное имя файла из list_document_templates. "
     "edits_json, output_name, extra_rows_json, extra_paragraphs_json, extra_slides_json — "
     "как у fill_document (см. его описание)."
@@ -334,7 +328,7 @@ def fill_template(token: str, conversation_id: int, template_name: str, edits_js
     # conversation_id здесь нужен не для аутентификации, а как параметр самого запроса:
     # шаблон лежит на диске сервера, вложения пользователя нет, и бэкенду нечего резолвить
     # как sourceFileId. Личность по-прежнему определяет только токен хода.
-    auth, problem = resolve_auth(token, conversation_id)
+    auth, problem = resolve_auth(token)
     if problem:
         logger.warning("fill_template: не удалось собрать аутентификацию")
         return problem
@@ -400,8 +394,8 @@ def fill_template(token: str, conversation_id: int, template_name: str, edits_js
 
 def register(mcp) -> None:
     """См. комментарий в tickets/tools.py: регистрация вынесена из декораторов."""
-    mcp.tool(description=INSPECT_DESCRIPTION)(inspect_document)
-    mcp.tool(description=FILL_DESCRIPTION)(fill_document)
+    mcp.tool(description=INSPECT_DESCRIPTION)(bind_turn(mcp, inspect_document))
+    mcp.tool(description=FILL_DESCRIPTION)(bind_turn(mcp, fill_document))
     mcp.tool(description=LIST_TEMPLATES_DESCRIPTION)(list_document_templates)
     mcp.tool(description=INSPECT_TEMPLATE_DESCRIPTION)(inspect_template)
-    mcp.tool(description=FILL_TEMPLATE_DESCRIPTION)(fill_template)
+    mcp.tool(description=FILL_TEMPLATE_DESCRIPTION)(bind_turn(mcp, fill_template))

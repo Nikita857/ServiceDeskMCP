@@ -2,10 +2,10 @@
 import httpx
 import pytest
 
-from conftest import FakeResponse, jwt
+from conftest import FakeResponse, turn_token
 from servicedesk_mcp.conversation.tools import set_conversation_title
 
-TOKEN = jwt()
+TOKEN = turn_token()
 
 
 def test_title_is_set(backend):
@@ -14,7 +14,7 @@ def test_title_is_set(backend):
     assert "Не открывается 1С" in result
     assert backend.patches[-1]["url"].endswith("/api/v1/agent/conversations/42/title")
     assert backend.patches[-1]["json"] == {"title": "Не открывается 1С"}
-    assert backend.patches[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    assert backend.patches[-1]["headers"]["X-MCP-Turn-Token"] == TOKEN
 
 
 def test_conversation_id_accepts_string(backend):

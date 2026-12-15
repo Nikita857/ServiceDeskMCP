@@ -1,19 +1,9 @@
-"""
-Сборка заголовков аутентификации MCP → бэкенд.
-
-Здесь проверяется главное свойство миграции: при токене хода наружу не уходит ни JWT
-пользователя, ни id диалога как источник личности. И обратное — пока в промпт
-подставляется JWT, старый путь продолжает работать: на этом держится независимый выкат
-бэкенда и MCP.
-"""
 import pytest
 
 from conftest import jwt
 from servicedesk_mcp import auth as auth_module
 from servicedesk_mcp.auth import resolve_auth
-from servicedesk_mcp.tickets import token as token_module
 from servicedesk_mcp.config import (
-    MCP_CONVERSATION_ID_HEADER,
     MCP_SERVICE_KEY_HEADER,
     MCP_TURN_TOKEN_HEADER,
 )
@@ -24,13 +14,7 @@ SERVICE_KEY = "тестовый-служебный-ключ"
 
 @pytest.fixture
 def service_key(monkeypatch):
-    """
-    Ключ импортируется по значению в два модуля (`auth` и legacy-`tickets.token`),
-    поэтому подменять надо оба: в проде они читают одну и ту же константу конфига,
-    а в тесте патч одного модуля второй не видит.
-    """
     monkeypatch.setattr(auth_module, "MCP_SERVICE_KEY", SERVICE_KEY)
-    monkeypatch.setattr(token_module, "MCP_SERVICE_KEY", SERVICE_KEY)
     return SERVICE_KEY
 
 
@@ -51,19 +35,15 @@ def test_turn_token_never_sends_authorization(service_key):
     assert "Authorization" not in auth.headers
 
 
-def test_turn_token_ignores_conversation_id(service_key):
-    """Личность резолвит бэкенд по записи токена — id диалога в заголовках не участвует."""
-    auth, _ = resolve_auth(TURN_TOKEN, conversation_id=999)
-
-    assert MCP_CONVERSATION_ID_HEADER not in auth.headers
+def test_turn_token_never_sends_conversation_id(service_key):
+    auth, _ = resolve_auth(TURN_TOKEN)
+    assert "X-MCP-Conversation-Id" not in auth.headers
 
 
-def test_turn_token_survives_model_decoration(service_key):
-    """Модель копирует значение из текста и приклеивает оформление — это надо пережить."""
+def test_decorated_token_is_invalid(service_key):
     auth, problem = resolve_auth(f'  "{TURN_TOKEN}"  ')
-
-    assert problem is None
-    assert auth.headers[MCP_TURN_TOKEN_HEADER] == TURN_TOKEN
+    assert auth is None
+    assert problem
 
 
 def test_turn_token_without_service_key_fails_loudly(monkeypatch):
@@ -84,24 +64,17 @@ def test_cache_seed_does_not_leak_token(service_key):
     assert auth.cache_seed not in TURN_TOKEN
 
 
-# --- старая схема: JWT (DEPRECATED, до шага 5) -------------------------------------------
+def test_jwt_is_rejected_even_with_service_key(service_key):
+    auth, problem = resolve_auth(jwt())
+    assert auth is None
+    assert problem
 
-def test_jwt_still_works_without_conversation_id(monkeypatch):
+
+def test_jwt_is_rejected_without_service_key(monkeypatch):
     monkeypatch.setattr(auth_module, "MCP_SERVICE_KEY", "")
-    token = jwt()
-
-    auth, problem = resolve_auth(token)
-
-    assert problem is None
-    assert auth.headers["Authorization"] == f"Bearer {token}"
-
-
-def test_jwt_with_conversation_id_uses_legacy_service_scheme(service_key):
-    auth, problem = resolve_auth(jwt(), conversation_id=42)
-
-    assert problem is None
-    assert auth.headers[MCP_CONVERSATION_ID_HEADER] == "42"
-    assert "Authorization" not in auth.headers
+    auth, problem = resolve_auth(jwt())
+    assert auth is None
+    assert problem
 
 
 # --- мусор от модели ---------------------------------------------------------------------
@@ -115,12 +88,8 @@ def test_garbage_is_rejected_with_explanation(value, service_key):
 
 
 @pytest.mark.parametrize("value", ["", "{{token}}", "very_strong_token"])
-def test_unexpanded_prompt_variable_is_rejected_even_with_conversation_id(value, service_key):
-    """
-    Регрессия: раньше такое значение вместе с conversation_id собирало валидные служебные
-    заголовки по старой схеме, запрос молча проходил, и сломанный промпт не был виден.
-    """
-    auth, problem = resolve_auth(value, conversation_id=42)
+def test_unexpanded_prompt_variable_is_rejected(value, service_key):
+    auth, problem = resolve_auth(value)
 
     assert auth is None
     assert problem

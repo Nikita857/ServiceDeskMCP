@@ -141,7 +141,7 @@ MCP_PORT = int(os.environ.get("MCP_PORT", 8000))
 
 # --- Создание тикетов ---
 #
-# Тикет создаётся обычным POST /api/v1/tickets под JWT самого пользователя, а не через
+# Тикет создаётся обычным POST /api/v1/tickets от имени владельца хода, а не через
 # отдельный «служебный» эндпоинт: так бесплатно работают RBAC (PERM_TICKET_CREATE),
 # bean-валидация, события RabbitMQ, Envers и индексация в Elasticsearch — ровно как при
 # создании тикета из интерфейса. Свой эндпоинт пришлось бы аутентифицировать заново.
@@ -149,6 +149,8 @@ MCP_PORT = int(os.environ.get("MCP_PORT", 8000))
 # URL внутренний: сюда ходит сам MCP-сервер, а не Yandex. В docker-compose это имя
 # сервиса бэкенда, а не публичный адрес.
 API_BASE_URL = os.environ.get("SERVICEDESK_API_URL", "http://192.168.0.71:2007").rstrip("/")
+READINESS_URL = f"{API_BASE_URL}/api/v1/internal/mcp/readiness"
+INTROSPECTION_URL = f"{API_BASE_URL}/api/v1/internal/mcp/introspect"
 CREATE_TICKET_URL = f"{API_BASE_URL}/api/v1/tickets"
 
 # Берём полный список (CategoryDetailResponse), а не /user-selectable: только в детальном
@@ -166,10 +168,7 @@ API_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 # 1. MCP_SERVICE_KEY — общий статический секрет с бэкендом (ai.agent.mcp.service-key /
 #    AI_AGENT_MCP_SERVICE_KEY). Необходим, но недостаточен. Он никогда не покидает пару
 #    «MCP ↔ бэкенд» и не попадает к провайдеру LLM.
-# 2. Пер-ходовой токен — приходит аргументом тула из переменной промпта и определяет,
-#    от чьего имени выполняется запрос. Живёт минуты и привязан к конкретному диалогу,
-#    поэтому его утечка в историю промптов у провайдера не даёт действовать за
-#    произвольного пользователя.
+# 2. Токен хода приходит в Authorization: Bearer. Бэкенд определяет владельца и диалог.
 #
 # Всё это собирается в servicedesk_mcp/auth.py — единственном месте, где строятся
 # заголовки исходящих запросов к бэкенду.
@@ -178,14 +177,8 @@ MCP_SERVICE_KEY_HEADER = "X-MCP-Service-Key"
 MCP_TURN_TOKEN_HEADER = "X-MCP-Turn-Token"
 
 # Форма пер-ходового токена: sdt_ + 32 буквоцифры (см. McpTurnTokenService на бэкенде).
-# Префикс нужен, чтобы отличать его от JWT без похода в сеть — на этом различении
-# держится независимый выкат бэкенда и MCP.
 TURN_TOKEN_PREFIX = "sdt_"
 TURN_TOKEN_BODY_LENGTH = 32
-
-# DEPRECATED: старая схема, где личность выводилась из присланного id диалога —
-# предъявитель служебного ключа мог назвать любой. Удаляется вместе с JWT-веткой в auth.py.
-MCP_CONVERSATION_ID_HEADER = "X-MCP-Conversation-Id"
 
 TICKET_TITLE_MAX = 250
 TICKET_LINK_MAX = 1000
@@ -214,8 +207,8 @@ USERS_DIRECTORY_CACHE_TTL_SECONDS = 600
 # --- Заполнение документов (Word/Excel) ---
 #
 # Шаблон приходит вложением в чат агента: бэкенд кладёт его в MinIO и отдаёт модели
-# file_id прямо в тексте промпта. Сам файл MCP-сервер качает у бэкенда под JWT
-# пользователя — тем же способом и с теми же проверками прав, что и создание тикета.
+# file_id прямо в тексте промпта. Сам файл MCP-сервер качает у бэкенда с токеном
+# хода — тем же способом и с теми же проверками прав, что и создание тикета.
 AGENT_FILE_CONTENT_URL = f"{API_BASE_URL}/api/v1/agent/files/{{file_id}}/content"
 AGENT_FILE_UPLOAD_URL = f"{API_BASE_URL}/api/v1/agent/files/generated"
 
@@ -232,7 +225,7 @@ DOCUMENT_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 #
 # Диалог создаётся фронтом без названия (title=null, в сайдбаре — «Без темы»), автогенерации
 # на фронте нет. Агент сам придумывает короткое название по первому сообщению пользователя
-# и вызывает set_conversation_title — обычный PATCH под JWT пользователя, права те же,
+# и вызывает set_conversation_title — обычный PATCH от имени владельца хода, права те же,
 # что и на сам чат (PERM_AI_AGENT_USE), отдельного эндпоинта для агента заводить не пришлось.
 CONVERSATION_TITLE_URL_TEMPLATE = f"{API_BASE_URL}/api/v1/agent/conversations/{{conversation_id}}/title"
 CONVERSATION_TITLE_MAX = 250

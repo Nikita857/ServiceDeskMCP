@@ -1,14 +1,14 @@
 """Справочник сотрудников: загрузка, кэш и формат выдачи для модели."""
 import httpx
 
-from conftest import DIRECTORY_PAYLOAD, FakeResponse, jwt
+from conftest import DIRECTORY_PAYLOAD, FakeResponse, turn_token
 from servicedesk_mcp.users.directory import _load_directory
 from servicedesk_mcp.users.tools import list_users
 
-TOKEN = jwt()
+TOKEN = turn_token()
 # _load_directory больше не знает про способ аутентификации — заголовки ему собирает
 # servicedesk_mcp.auth.resolve_auth, а тут подставляются напрямую.
-HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+HEADERS = {"X-MCP-Service-Key": "test-service", "X-MCP-Turn-Token": TOKEN}
 
 
 def test_directory_is_loaded(backend):
@@ -25,7 +25,7 @@ def test_request_uses_configured_page_size(backend):
     _load_directory(HEADERS)
     assert backend.gets[-1]["url"].endswith("/api/v1/users/directory")
     assert backend.gets[-1]["params"] == {"size": USERS_DIRECTORY_PAGE_SIZE, "page": 0}
-    assert backend.gets[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    assert backend.gets[-1]["headers"]["X-MCP-Turn-Token"] == TOKEN
 
 
 def test_cache_prevents_second_request(backend):

@@ -1,12 +1,16 @@
 import asyncio
 import socket
 import unittest
+from unittest.mock import patch
 
+import httpx
 import uvicorn
 from mcp import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
+from servicedesk_mcp import config
+from servicedesk_mcp.introspection import Turn
 from servicedesk_mcp.server import build_app
 
 
@@ -30,6 +34,7 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(tools)
                     async with sse_client(base + "/sse") as (read, write):
                         self.assertEqual(tools, await self.catalog(read, write))
+                    await self.check_authenticated_sse(base)
             finally:
                 server.should_exit = True
                 await asyncio.wait_for(task, timeout=5)
@@ -39,3 +44,17 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
             await client.initialize()
             await client.send_ping()
             return {tool.name for tool in (await client.list_tools()).tools}
+
+    async def check_authenticated_sse(self, base):
+        token = "sdt_" + "a" * 32
+        with patch("servicedesk_mcp.auth_middleware.introspect", return_value=Turn(7, 42, token)) as lookup, \
+                patch("servicedesk_mcp.auth.MCP_SERVICE_KEY", "test-service"), \
+                patch("httpx.patch", return_value=httpx.Response(200)) as update:
+            async with sse_client(base + "/sse", headers={"Authorization": f"Bearer {token}"}) as (read, write):
+                async with ClientSession(read, write) as client:
+                    await client.initialize()
+                    result = await client.call_tool("set_conversation_title", {"title": "Test"})
+                    self.assertFalse(result.isError, result.content)
+            lookup.assert_awaited_once_with(token)
+            self.assertEqual(update.call_args.args[0],
+                             config.CONVERSATION_TITLE_URL_TEMPLATE.format(conversation_id=42))

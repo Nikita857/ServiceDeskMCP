@@ -10,7 +10,7 @@ import shutil
 
 import pytest
 
-from conftest import jwt
+from conftest import turn_token
 from servicedesk_mcp.documents import templates, tools
 from servicedesk_mcp.documents.files import DocumentError, detect_kind, result_filename
 
@@ -132,7 +132,7 @@ def fake_storage(monkeypatch, order_form):
 
 
 def test_inspect_document_returns_card(fake_storage):
-    answer = tools.inspect_document(jwt(), 42)
+    answer = tools.inspect_document(turn_token(), 42)
 
     assert "заказ-наряд.docx" in answer
     assert "ТАБЛИЦА t0" in answer
@@ -141,7 +141,7 @@ def test_inspect_document_returns_card(fake_storage):
 
 def test_fill_document_returns_marker_with_link(fake_storage):
     answer = tools.fill_document(
-        jwt(), 42,
+        turn_token(), 42,
         json.dumps([{"target": "p1", "value": "Заказчик: ООО «Ромашка»"}], ensure_ascii=False),
     )
 
@@ -154,7 +154,7 @@ def test_fill_document_returns_marker_with_link(fake_storage):
 
 def test_fill_document_warns_about_unknown_targets(fake_storage):
     answer = tools.fill_document(
-        jwt(), 42,
+        turn_token(), 42,
         json.dumps([{"target": "p1", "value": "Заказчик"}, {"target": "p99", "value": "х"}],
                    ensure_ascii=False),
     )
@@ -168,7 +168,7 @@ def test_fill_document_warns_about_unknown_targets(fake_storage):
 
 def test_fill_document_refuses_when_every_target_is_wrong(fake_storage):
     answer = tools.fill_document(
-        jwt(), 42, json.dumps([{"target": "p99", "value": "х"}], ensure_ascii=False)
+        turn_token(), 42, json.dumps([{"target": "p99", "value": "х"}], ensure_ascii=False)
     )
 
     assert "inspect_document" in answer
@@ -234,7 +234,7 @@ def test_inspect_template_returns_card(templates_dir):
 
 def test_fill_template_returns_marker_with_link(templates_dir, fake_conversation_storage):
     answer = tools.fill_template(
-        jwt(), 55, "заказ-наряд.docx",
+        turn_token(), 55, "заказ-наряд.docx",
         json.dumps([{"target": "p1", "value": "Заказчик: ООО «Ромашка»"}], ensure_ascii=False),
     )
 
@@ -245,7 +245,7 @@ def test_fill_template_returns_marker_with_link(templates_dir, fake_conversation
 
 
 def test_fill_template_reports_unknown_template():
-    answer = tools.fill_template(jwt(), 55, "нет-такого.docx", '[{"target": "p1", "value": "х"}]')
+    answer = tools.fill_template(turn_token(), 55, "нет-такого.docx", '[{"target": "p1", "value": "х"}]')
 
     assert "нет на сервере" in answer
 

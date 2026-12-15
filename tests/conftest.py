@@ -28,6 +28,16 @@ _stub_missing("PIL.Image", open=None)
 _stub_missing("pdf2image", convert_from_path=lambda *a, **k: [])
 
 
+@pytest.fixture(autouse=True)
+def mcp_test_service_key(monkeypatch):
+    monkeypatch.setattr("servicedesk_mcp.auth.MCP_SERVICE_KEY", "test-service")
+
+
+def turn_token(owner: str = "ivanov@bormash.ru") -> str:
+    import hashlib
+    return "sdt_" + hashlib.sha256(owner.encode()).hexdigest()[:32]
+
+
 def jwt(sub: str = "ivanov@bormash.ru") -> str:
     """Синтаксически настоящий JWT: три base64url-сегмента, в payload есть sub."""
     import base64

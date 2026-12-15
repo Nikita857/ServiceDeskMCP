@@ -2,10 +2,10 @@
 import httpx
 import pytest
 
-from conftest import FakeResponse, jwt
+from conftest import FakeResponse, turn_token
 from servicedesk_mcp.tickets.tools import create_ticket
 
-TOKEN = jwt()
+TOKEN = turn_token()
 
 
 def created(ticket_id=4211, status="NEW"):
@@ -26,7 +26,7 @@ def test_ticket_is_created(backend):
     assert "№4211" in result
     assert "1С" in result  # название категории — модель называет его пользователю
     assert backend.posts[-1]["url"].endswith("/api/v1/tickets")
-    assert backend.posts[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    assert backend.posts[-1]["headers"]["X-MCP-Turn-Token"] == TOKEN
 
 
 def test_support_line_comes_from_category(backend):
@@ -103,12 +103,12 @@ def test_repeat_does_not_reach_backend(backend):
     assert "№4211" in result
 
 
-def test_dedupe_survives_token_rotation(backend):
-    """Фронт может обновить access-токен между вызовами — ключ обязан выжить."""
+def test_dedupe_survives_repeated_calls_in_one_turn(backend):
+    """В пределах хода повторный вызов не создаёт вторую заявку."""
     backend.post_response = created()
     make(backend)
     before = len(backend.posts)
-    result = make(backend, token=jwt("ivanov@bormash.ru"))
+    result = make(backend, token=turn_token("ivanov@bormash.ru"))
     assert len(backend.posts) == before
     assert "№4211" in result
 
@@ -117,7 +117,7 @@ def test_other_user_is_not_deduped(backend):
     backend.post_response = created()
     make(backend)
     backend.post_response = created(5000)
-    result = make(backend, token=jwt("petrov@bormash.ru"))
+    result = make(backend, token=turn_token("petrov@bormash.ru"))
     assert "№5000" in result
 
 

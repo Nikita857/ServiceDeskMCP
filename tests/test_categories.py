@@ -1,9 +1,9 @@
 """Справочник категорий: фильтрация, кэш и формат выдачи для модели."""
-from conftest import FakeResponse, jwt
+from conftest import FakeResponse, turn_token
 from servicedesk_mcp.tickets.categories import _coerce_category_id, _load_categories, _pick_category
 from servicedesk_mcp.tickets.tools import list_ticket_categories
 
-TOKEN = jwt()
+TOKEN = turn_token()
 
 
 def test_hidden_and_non_selectable_are_filtered(backend):

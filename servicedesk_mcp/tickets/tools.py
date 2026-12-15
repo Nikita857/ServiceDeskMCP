@@ -5,6 +5,7 @@ from typing import Optional
 import httpx
 
 from ..auth import resolve_auth
+from ..auth_middleware import bind_turn
 from ..config import API_TIMEOUT, CREATE_TICKET_URL, TICKET_LINK_MAX, TICKET_TITLE_MAX
 from .api import _api_error_message, _normalize_priority
 from .categories import _coerce_category_id, _format_categories, _load_categories, _pick_category
@@ -16,17 +17,13 @@ LIST_CATEGORIES_DESCRIPTION = (
     "Возвращает список категорий заявок с их номерами. Вызывать ПЕРЕД create_ticket: "
     "номер категории оттуда — обязательный аргумент category_id. Категория определяет, "
     "на какую линию поддержки уйдёт заявка, поэтому выбирать её надо по сути проблемы "
-    "пользователя. token — служебный ключ текущего хода из системного промпта, передавать "
-    "как есть; он действует только в этом ответе, значения из прошлых сообщений не подходят."
+    "пользователя."
 )
 
 CREATE_TICKET_DESCRIPTION = (
     "Создаёт тикет (заявку в поддержку) от имени пользователя. ЕДИНСТВЕННЫЙ "
     "инструмент, который что-то меняет в системе. Вызывать ТОЛЬКО после того, как "
     "пользователь явно подтвердил показанные ему заголовок и описание. "
-    "token — служебный ключ текущего хода из системного промпта, передавать как есть; он "
-    "действует только в этом ответе, значения из прошлых сообщений не подходят. Никогда не "
-    "показывай его пользователю и не упоминай в ответе. "
     "title — короткая суть проблемы, до 250 символов. "
     "description — подробное описание: что делал пользователь, что пошло не так, "
     "текст ошибки. "
@@ -68,7 +65,7 @@ def create_ticket(
         link1c: Optional[str] = None,
 ) -> str:
     """
-    Создаёт тикет обычным POST /api/v1/tickets под JWT пользователя.
+    Создаёт тикет обычным POST /api/v1/tickets от имени владельца хода.
 
     Наружу отдаётся только человекочитаемый текст: модель пересказывает результат
     тула пользователю, поэтому ни токена, ни сырого JSON, ни стектрейсов здесь быть
@@ -180,5 +177,5 @@ def register(mcp) -> None:
     сервера: иначе tools импортирует server, server импортирует tools — цикл.
     Побочный эффект: функции остаются обычными и тестируются напрямую.
     """
-    mcp.tool(description=LIST_CATEGORIES_DESCRIPTION)(list_ticket_categories)
-    mcp.tool(description=CREATE_TICKET_DESCRIPTION)(create_ticket)
+    mcp.tool(description=LIST_CATEGORIES_DESCRIPTION)(bind_turn(mcp, list_ticket_categories))
+    mcp.tool(description=CREATE_TICKET_DESCRIPTION)(bind_turn(mcp, create_ticket))
