@@ -20,15 +20,17 @@ server {
     }
 }
 
-# Only the retrieval endpoint is available to the private MCP network.
+# Read-only SDK routes plus retrieval. Do not buffer documents on gateway disk.
 server {
     listen 8082;
-    location = /api/v1/retrieval {
-        limit_except POST { deny all; }
+    location ~ ^/api/v1/(retrieval|datasets(/[A-Za-z0-9_-]+/documents(/[A-Za-z0-9_-]+(/chunks(/[A-Za-z0-9_-]+)?)?)?)?|documents/([A-Za-z0-9_-]+/)?images/[A-Za-z0-9_-][A-Za-z0-9_.-]*)$ {
+        set $operation "$request_method:$uri";
+        if ($operation !~ "^(POST:/api/v1/retrieval|GET:/api/v1/(datasets|documents)(/.*)?)$") { return 405; }
         resolver 127.0.0.11 valid=30s ipv6=off;
         set $ragflow "${DEV_RAGFLOW_URL}";
         if ($ragflow = "") { return 503; }
-        proxy_pass $ragflow/api/v1/retrieval;
+        proxy_pass $ragflow$uri$is_args$args;
+        proxy_buffering off;
         proxy_ssl_server_name on;
         proxy_ssl_verify on;
         proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;

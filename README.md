@@ -345,3 +345,64 @@ ServiceDesk откройте чат и дождитесь зелёной точ�
 
 Для остановки используйте `dev down` без `-v`. Для обновления отдельного репозитория
 на ветке `main` выполните `git pull --ff-only` и `dev up -d --build`.
+
+## RAGFlow 1.1.0 и локальный агент ServiceDesk
+
+В обычном режиме задай переменные в `.env`, в dev используй только `.env.dev`.
+Укажи корень сервиса без `/api/v1`. Старое имя `RAGFLOW_URL` остаётся запасным.
+
+```dotenv
+RAGFLOW_BASE_URL=https://ragflow.corp.example
+RAGFLOW_API_KEY=<вставить локально>
+RAGFLOW_SHARED_DATASET_IDS=kb1,kb2
+RAGFLOW_USER_DATASETS='{"42":["kb3"]}'
+RAGFLOW_LOCAL_RERANK_IDS=local-reranker
+```
+
+- Общие базы доступны всем авторизованным пользователям агента. Дополнительные базы задаются по ID пользователя ServiceDesk. Для закрытой установки оставь общий список пустым и задай персональные разрешения. Разрешение на базу распространяется на все её документы, видимые сервисной учётной записи RAGFlow. Разделяй материалы с разными правами по базам. Без разрешённых баз инструменты не регистрируются.
+- Изолируй MCP и RAGFlow во внутреннем контуре. Разрешай доступ только локальному клиенту ServiceDesk. Не подключай этот экземпляр к облачному Hub. Настрой локальные embeddings, OCR, LLM и reranker в RAGFlow и запрети внешний исходящий трафик. Список разрешённых rerank_id задаётся через запятую. Настройки провайдеров самого RAGFlow MCP не проверяет.
+- В dev шлюз принимает только GET разрешённых путей и POST retrieval на внутреннем порту 8082. Ключ передаётся MCP, шлюз проксирует заголовок Bearer. Для работы вложений нужен обновлённый backend и исправная проверка TLS обратного вызова ServiceDesk. Пересоздай оба dev-сервиса из каталога MCP.
+
+```powershell
+docker compose -p servicedesk-mcp-dev --env-file .env.dev -f compose.dev.yml up -d --build --force-recreate
+```
+
+### Контракт MCP
+
+| Инструмент и параметры | Ответ |
+|---|---|
+| `ragflow_list_datasets()` | datasets с dataset_id, name, description, document_count и metadata |
+| `ragflow_list_documents(dataset_id, name="", page=1, page_size=10, file_type="", document_id="")` | documents, total, page. Подстрока названия, расширение или ID. Поля документа — dataset_id, document_id, name, size, type, metadata |
+| `ragflow_search(question, dataset_ids=null, document_ids=null, similarity_threshold=0.2, keywords_similarity_weight=0.3, page=1, page_size=5, knn_top_k=1024, rerank_id=null)` | chunks, total, page. Вес ключевых слов 0 для векторного поиска, между 0 и 1 для гибридного |
+| `ragflow_get_chunk(dataset_id, document_id, chunk_id)` | Один чанк |
+| `ragflow_list_document_chunks(dataset_id, document_id, page=1, page_size=5, keywords="")` | chunks, total, page. Для соседних фрагментов листай без фильтра |
+| `ragflow_download_document(dataset_id, document_id)` | Оригинал документа в текущем диалоге |
+| `ragflow_get_image(dataset_id, document_id, chunk_id, image_id="", position_index=null)` | Одно изображение по image_id либо PNG области PDF по индексу positions с нуля |
+| `search_ragflow(query, limit=5)` | Старый формат results с text, document, document_id и chunk_id |
+
+Страницы выдачи начинаются с 1, page_size от 1 до 20. Чанк содержит chunk_id, content (до 4000 символов), truncated, dataset_id, document_id, document_name, document_metadata, image_id, positions, pages, similarity, vector_similarity и term_similarity. Недоступные оценки и image_id равны null. При пустом pages страницу не указывай. Для PDF каждая рамка имеет вид [страница с 1, левая, правая, верхняя, нижняя]. Координаты в пунктах PDF от левого верхнего угла. Для других форматов не интерпретируй рамки как страницы.
+
+Ответ вложения содержит dataset_id, document_id, image_id, filename, mime_type, size в байтах и attachment. Для иллюстрации добавляется chunk_id, для вырезки также position. Ссылка в маркере `[[SD_FILE|url|имя]]` подписана MinIO на 90 минут. LocalToolCallbacks извлекает её из текста до передачи результата модели. Этот клиент читает только TextContent. Нативные ImageContent и resource_link не требуются для отображения в ServiceDesk. Не передавай подписанную ссылку третьим лицам. После истечения срока запроси файл заново.
+
+Лимит скачивания 20 МиБ, также действует лимит ServiceDesk. Поддерживаются PDF, DOCX, XLSX, PNG, JPEG, BMP, GIF и WebP. Для Office действуют ограничения backend. Исходники не конвертируются. Временный файл удаляется при закрытии, результирующие вложения хранятся как файлы диалога. Дедупликация вложений действует в рамках одного хода до 60 секунд в процессе MCP. Если нет image_id и подходящих координат, вырезка недоступна. Для вырезки нужен локальный Poppler. Ошибки доступа и JSON вместо файла не создают вложение.
+
+### Примеры аргументов tools/call
+
+Вместо демонстрационных идентификаторов подставляй значения, полученные предыдущим вызовом. Запрашивай только относящееся к ответу изображение. Скачивай оригинал по просьбе пользователя.
+
+```json
+[
+  {"name":"ragflow_list_datasets","arguments":{}},
+  {"name":"ragflow_list_documents","arguments":{"dataset_id":"kb1","name":"насос","file_type":"pdf"}},
+  {"name":"ragflow_search","arguments":{"question":"Где сливной клапан?","dataset_ids":["kb1"],"document_ids":["d1"]}},
+  {"name":"ragflow_get_chunk","arguments":{"dataset_id":"kb1","document_id":"d1","chunk_id":"c1"}},
+  {"name":"ragflow_list_document_chunks","arguments":{"dataset_id":"kb1","document_id":"d1","page":2}},
+  {"name":"ragflow_get_image","arguments":{"dataset_id":"kb1","document_id":"d1","chunk_id":"c1","image_id":"kb1-i1"}},
+  {"name":"ragflow_get_image","arguments":{"dataset_id":"kb1","document_id":"d1","chunk_id":"c1","position_index":0}},
+  {"name":"ragflow_download_document","arguments":{"dataset_id":"kb1","document_id":"d1"}}
+]
+```
+
+Проверка без рабочей базы — `python -m unittest discover -s tests -p test_ragflow.py`. Используются MockTransport, локальный ASGI и синтетический PDF.
+
+См. [REST API](https://ragflow.io/docs/v1.1.0/http_api_reference), [маршруты](https://github.com/infiniflow/ragflow/blob/43ee1ef65c11b15f6979c7a487fed7cc47a3da98/internal/router/router.go#L213-L220), [преобразование рамок](https://github.com/infiniflow/ragflow/blob/43ee1ef65c11b15f6979c7a487fed7cc47a3da98/internal/parser/parser/pdf_external_block.go#L340-L345).

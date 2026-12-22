@@ -1,5 +1,6 @@
 """Точка входа MCP-сервера: собирает инстанс FastMCP и регистрирует в нём тулы."""
 import logging
+from contextlib import asynccontextmanager
 import os
 import sys
 
@@ -13,12 +14,13 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from .config import BASE_DIR, IMAGES_DIR, MCP_HOST, MCP_PORT, POPPLER_PATH, TEMPLATES_DIR, TESSERACT_CMD, TESSERACT_LANG, VIDEO_DIR
-from . import datetime_tool, ragflow
+from . import datetime_tool
 from .auth_middleware import TurnAuthMiddleware
 from .conversation import tools as conversation_tools
 from .documents import tools as document_tools
 from .instructions import tools as instruction_tools
 from .ocr import tools as ocr_tools
+from . import ragflow
 from .tickets import tools as ticket_tools
 from .users import tools as user_tools
 from .video import tools as video_tools
@@ -55,7 +57,7 @@ def build_server() -> FastMCP:
     video_tools.register(mcp)
     document_tools.register(mcp)
     datetime_tool.register(mcp)
-    ragflow.register(mcp)
+    mcp.ragflow_client = ragflow.register(mcp)
     return mcp
 
 
@@ -68,6 +70,18 @@ def build_app() -> Starlette:
     server = build_server()
     # The outer app owns the Streamable HTTP session manager lifespan.
     app = server.streamable_http_app()
+    session_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(application):
+        try:
+            async with session_lifespan(application) as state:
+                yield state
+        finally:
+            if server.ragflow_client:
+                await server.ragflow_client.http.aclose()
+
+    app.router.lifespan_context = lifespan
     app.router.routes.append(Route("/health/auth", auth_health, methods=["GET"]))
     app.mount("/", server.sse_app())
     app.add_middleware(TurnAuthMiddleware)
