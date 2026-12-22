@@ -13,7 +13,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from .config import BASE_DIR, IMAGES_DIR, MCP_HOST, MCP_PORT, POPPLER_PATH, TEMPLATES_DIR, TESSERACT_CMD, TESSERACT_LANG, VIDEO_DIR
-from . import datetime_tool
+from . import datetime_tool, ragflow
 from .auth_middleware import TurnAuthMiddleware
 from .conversation import tools as conversation_tools
 from .documents import tools as document_tools
@@ -55,6 +55,7 @@ def build_server() -> FastMCP:
     video_tools.register(mcp)
     document_tools.register(mcp)
     datetime_tool.register(mcp)
+    ragflow.register(mcp)
     return mcp
 
 
