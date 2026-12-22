@@ -9,7 +9,7 @@ services:
     environment:
       SERVICEDESK_API_URL: http://gateway-dev:8081
       MCP_SERVICE_KEY: ${DEV_MCP_SERVICE_KEY:?Set DEV_MCP_SERVICE_KEY in .env.dev}
-      RAGFLOW_URL: ${RAGFLOW_URL:-}
+      RAGFLOW_URL: ${RAGFLOW_URL:+http://gateway-dev:8082}
       RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
       RAGFLOW_SHARED_DATASET_IDS: ${RAGFLOW_SHARED_DATASET_IDS:-}
     volumes:
@@ -26,6 +26,7 @@ services:
       DEV_API_TLS_NAME: ${DEV_API_TLS_NAME:-}
       DEV_API_PORT: ${DEV_API_PORT:-2007}
       DEV_MCP_EDGE_KEY: ${DEV_MCP_EDGE_KEY:?Set DEV_MCP_EDGE_KEY in .env.dev}
+      DEV_RAGFLOW_URL: ${RAGFLOW_URL:-}
       NGINX_ENVSUBST_FILTER: ^DEV_
     entrypoint: ["/bin/sh", "/opt/dev-entrypoint.sh"]
     volumes:

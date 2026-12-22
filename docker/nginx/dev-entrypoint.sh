@@ -21,4 +21,13 @@ case "$DEV_MCP_EDGE_KEY" in
 esac
 [ "${#DEV_MCP_EDGE_KEY}" = 64 ] || fail DEV_MCP_EDGE_KEY
 
+export DEV_RAGFLOW_URL="${DEV_RAGFLOW_URL:-}"
+DEV_RAGFLOW_URL=${DEV_RAGFLOW_URL%/}
+if [ -n "$DEV_RAGFLOW_URL" ]; then
+    case "$DEV_RAGFLOW_URL" in
+        *[!a-zA-Z0-9.:/_-]*) fail RAGFLOW_URL ;;
+    esac
+    echo "$DEV_RAGFLOW_URL" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)*$' || fail RAGFLOW_URL
+fi
+
 exec /docker-entrypoint.sh nginx -g 'daemon off;'
