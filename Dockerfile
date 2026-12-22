@@ -39,10 +39,15 @@ RUN curl -fsSL -o /usr/local/bin/officecli \
     rm /tmp/officecli.sha256sums
 
 COPY pyproject.toml ./
-COPY servicedesk_mcp servicedesk_mcp
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PIP_DEFAULT_TIMEOUT=60
+# Слой зависимостей сохраняется при изменениях исходного кода.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -c 'import tomllib; p=tomllib.load(open("pyproject.toml","rb")); d=p["project"]; print(*p["build-system"]["requires"], "wheel", *d["dependencies"], *(r for group in ("transcribe","ocr","documents") for r in d["optional-dependencies"][group]), sep="\n")' > /tmp/mcp-requirements.txt && \
+    python -m pip install --disable-pip-version-check --retries 2 -r /tmp/mcp-requirements.txt
 
-# transcribe/ocr/documents — все опциональные группы тулов включены в боевой образ.
-RUN pip install --no-cache-dir ".[transcribe,ocr,documents]"
+COPY servicedesk_mcp servicedesk_mcp
+RUN --network=none python -m pip install --no-build-isolation --no-index --no-deps .
 
 # BASE_DIR по умолчанию считается от каталога пакета (после pip install это site-packages),
 # поэтому каталоги данных фиксируем явно и монтируем как volume именно по этим путям.

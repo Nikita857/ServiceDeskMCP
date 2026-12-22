@@ -5,6 +5,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        PIP_INDEX_URL: ${MCP_PIP_INDEX_URL:-https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple}
+        PIP_DEFAULT_TIMEOUT: ${MCP_PIP_TIMEOUT:-60}
     image: servicedesk-mcp-dev
     environment:
       SERVICEDESK_API_URL: http://gateway-dev:8081

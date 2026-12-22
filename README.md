@@ -346,6 +346,20 @@ ServiceDesk откройте чат и дождитесь зелёной точ�
 Для остановки используйте `dev down` без `-v`. Для обновления отдельного репозитория
 на ветке `main` выполните `git pull --ff-only` и `dev up -d --build`.
 
+## Зеркало PyPI для dev
+
+В `compose.dev.yml` для Python-пакетов по умолчанию используется зеркало Tsinghua.
+Для другого зеркала укажи в `.env.dev` публичный URL индекса без паролей и токенов.
+
+```dotenv
+MCP_PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple
+MCP_PIP_TIMEOUT=60
+```
+
+Переменные относятся только к сборке. Для возврата на PyPI задай `MCP_PIP_INDEX_URL=https://pypi.org/simple`.
+При изменении только Python-кода Docker переиспользует слой зависимостей. Первая сборка требует сети.
+Для обычной сборки Dockerfile по умолчанию использует PyPI.
+
 ## RAGFlow 1.1.0 и локальный агент ServiceDesk
 
 В обычном режиме задай переменные в `.env`, в dev используй только `.env.dev`.
