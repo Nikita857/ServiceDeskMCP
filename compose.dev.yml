@@ -9,6 +9,9 @@ services:
     environment:
       SERVICEDESK_API_URL: http://gateway-dev:8081
       MCP_SERVICE_KEY: ${DEV_MCP_SERVICE_KEY:?Set DEV_MCP_SERVICE_KEY in .env.dev}
+      RAGFLOW_URL: ${RAGFLOW_URL:-}
+      RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
+      RAGFLOW_SHARED_DATASET_IDS: ${RAGFLOW_SHARED_DATASET_IDS:-}
     volumes:
       - dev-data:/app/data
       - dev-cache:/home/mcp/.cache
