@@ -130,6 +130,12 @@ class RagflowTest(unittest.IsolatedAsyncioTestCase):
         await self.call("download_document", **self.doc)
         self.assertEqual(sum(r.method == "POST" for r in self.calls), 1)
 
+    async def test_pdf_larger_than_twenty_mib_is_attached(self):
+        self.binary = b"%PDF-" + b"x" * (20 * 1024 * 1024) + b"\n%%EOF"
+        result = await self.call("download_document", **self.doc)
+        self.assertEqual(result["size"], len(self.binary))
+        self.assertIn("[[SD_FILE|https://", result["attachment"])
+
     async def test_image(self):
         buf = io.BytesIO()
         Image.new("RGB", (2, 2)).save(buf, "PNG")
@@ -212,7 +218,7 @@ class RagflowTest(unittest.IsolatedAsyncioTestCase):
         self.binary = b'{"code":1}'
         with self.assertRaises(ToolError):
             await self.call("download_document", **self.doc)
-        with patch.object(ragflow_client, "LIMIT", 3), self.assertRaises(ToolError):
+        with patch.object(ragflow_client, "DOCUMENT_LIMIT", 3), self.assertRaises(ToolError):
             await self.call("download_document", **self.doc)
         self.assertFalse(any(r.method == "POST" for r in self.calls))
 

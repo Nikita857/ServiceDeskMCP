@@ -17,6 +17,7 @@ services:
       RAGFLOW_LOCAL_RERANK_IDS: ${RAGFLOW_LOCAL_RERANK_IDS:-}
       RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
       RAGFLOW_SHARED_DATASET_IDS: ${RAGFLOW_SHARED_DATASET_IDS:-}
+      RAGFLOW_MAX_DOCUMENT_BYTES: ${RAGFLOW_MAX_DOCUMENT_BYTES:-104857600}
     volumes:
       - dev-data:/app/data
       - dev-cache:/home/mcp/.cache

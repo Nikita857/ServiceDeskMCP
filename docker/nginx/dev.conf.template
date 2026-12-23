@@ -43,7 +43,8 @@ server {
 # Outbound calls from the private MCP network to the configured DEV backend.
 server {
     listen 8081;
-    client_max_body_size 100m;
+    # 100 MiB document plus multipart headers and form fields.
+    client_max_body_size 101m;
     location /api/v1/ {
         resolver 127.0.0.11 valid=30s ipv6=off;
         set $dev_target ${DEV_API_HOST}:${DEV_API_PORT};

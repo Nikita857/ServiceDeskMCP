@@ -19,6 +19,7 @@ from .config import AGENT_FILE_UPLOAD_FROM_TEMPLATE_URL, POPPLER_PATH
 INVALID = "Неожиданный ответ RAGFlow."
 logger = logging.getLogger(__name__)
 LIMIT = 20 * 1024 * 1024
+DOCUMENT_LIMIT = int(os.getenv("RAGFLOW_MAX_DOCUMENT_BYTES", str(100 * 1024 * 1024)))
 FORMATS = {
     "pdf": ("application/pdf", b"%PDF-"),
     "png": ("image/png", b"\x89PNG\r\n\x1a\n"),
@@ -112,8 +113,8 @@ class Client:
                                       follow_redirects=False, transport=transport)
         self.slots = asyncio.Semaphore(6)
 
-    async def request(self, path, params=None, body=None, target=None):
-        limit = LIMIT if target else 8 * 1024 * 1024
+    async def request(self, path, params=None, body=None, target=None, max_bytes=None):
+        limit = (LIMIT if max_bytes is None else max_bytes) if target else 8 * 1024 * 1024
         for attempt in range(2):
             if attempt:
                 await asyncio.sleep(.2)
@@ -156,6 +157,9 @@ class Client:
                     size = 0
                     async for block in response.aiter_bytes(65536):
                         size += len(block)
+                        if size > limit:
+                            logger.warning("RAGFlow response exceeds limit: operation=%s limit_bytes=%d",
+                                           "download" if target else "api", limit)
                         check(size <= limit, "Превышен лимит размера ответа.")
                         if target:
                             target.write(block)
@@ -185,11 +189,12 @@ class Client:
         # Poppler inherits the file descriptor, so Python and the OS must share the offset.
         with TemporaryFile(buffering=0) as stream:
             try:
-                mime, size = await self.request(path, target=stream)
+                mime, size = await self.request(path, target=stream,
+                                                max_bytes=LIMIT if fallback else DOCUMENT_LIMIT)
             except Missing:
                 if not fallback:
                     raise
-                mime, size = await self.request(fallback, target=stream)
+                mime, size = await self.request(fallback, target=stream, max_bytes=LIMIT)
             name, mime = await asyncio.to_thread(inspect_file, stream, name, mime, bool(fallback))
             if box:
                 check(mime == "application/pdf")
