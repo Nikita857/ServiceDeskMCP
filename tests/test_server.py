@@ -20,6 +20,11 @@ pytest.importorskip("pdf2image", reason="сборка сервера тянет 
 EXPECTED_TOOLS = {
     "list_ticket_categories",
     "create_ticket",
+    "list_my_tickets",
+    "get_my_ticket_stats",
+    "get_ticket_details",
+    "get_ticket_messages",
+    "get_ticket_status_history",
     "list_users",
     "set_conversation_title",
     "inspect_document",

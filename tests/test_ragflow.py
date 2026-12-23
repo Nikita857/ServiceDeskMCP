@@ -28,7 +28,9 @@ class RagflowHttpTest(unittest.IsolatedAsyncioTestCase):
             catalog = (await http.post("/mcp", json=request)).json()["result"]["tools"]
             self.assertEqual(len([t for t in catalog if t["name"].startswith("ragflow_")]), 7)
             names = {t["name"] for t in catalog}
-            self.assertTrue({"create_ticket", "list_users", "fill_document", "get_current_date"} <= names)
+            self.assertTrue({"create_ticket", "list_users", "fill_document", "get_current_date",
+                             "list_my_tickets", "get_my_ticket_stats", "get_ticket_details",
+                             "get_ticket_messages", "get_ticket_status_history"} <= names)
             self.assertTrue(names.isdisjoint({"list_instructions", "search_instructions", "read_instruction",
                                              "list_instruction_images", "get_instruction_image", "get_page_screenshot",
                                              "convert_pdf_to_images", "extract_pdf_images", "ocr_instruction",

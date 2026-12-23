@@ -20,6 +20,7 @@ from .conversation import tools as conversation_tools
 from .documents import tools as document_tools
 from . import ragflow
 from .tickets import tools as ticket_tools
+from .tickets import read as ticket_read
 from .users import tools as user_tools
 
 logger = logging.getLogger("servicedesk-mcp")
@@ -48,6 +49,7 @@ def build_server() -> FastMCP:
     )
     conversation_tools.register(mcp)
     ticket_tools.register(mcp)
+    ticket_read.register(mcp)
     user_tools.register(mcp)
     document_tools.register(mcp)
     datetime_tool.register(mcp)

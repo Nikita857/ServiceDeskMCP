@@ -7,7 +7,7 @@ MCP-сервер для ИИ-агента [ServiceDesk](https://github.com/Nikit
 | Группа | Тулы |
 |---|---|
 | База знаний RAGFlow | `ragflow_list_datasets`, `ragflow_list_documents`, `ragflow_search`, `ragflow_get_chunk`, `ragflow_list_document_chunks`, `ragflow_download_document`, `ragflow_get_image`, совместимый `search_ragflow` |
-| Заявки | `list_ticket_categories`, `create_ticket` |
+| Заявки | `list_my_tickets`, `get_my_ticket_stats`, `get_ticket_details`, `get_ticket_messages`, `get_ticket_status_history`, `list_ticket_categories`, `create_ticket` |
 | Документы (вложение пользователя) | `inspect_document`, `fill_document` |
 | Документы (шаблон с сервера) | `list_document_templates`, `inspect_template`, `fill_template` |
 | Дата | `get_current_date` |
@@ -16,6 +16,8 @@ MCP-сервер для ИИ-агента [ServiceDesk](https://github.com/Nikit
 промпт живёт в Yandex AI Studio, здесь его версионируемая копия.
 
 Локальные инструменты инструкций, OCR и видео больше не регистрируются в MCP. Их исходный код и файлы сохранены. Документы для поиска и OCR следует загружать и обрабатывать в RAGFlow.
+
+Инструменты чтения заявок работают от имени владельца хода. `list_my_tickets(page=0, page_size=10)` и `get_my_ticket_stats()` используют данные текущего пользователя. `get_ticket_details(ticket_id)`, `get_ticket_messages(ticket_id, page=0, page_size=10)` и `get_ticket_status_history(ticket_id, page=0, page_size=10)` возвращают данные заявки в пределах прав пользователя, проверяемых ServiceDesk. Страницы начинаются с нуля, размер — от 1 до 20. Переписка сортируется от новых сообщений к старым, история статусов — от старых к новым. Доступ к внутренним сообщениям определяется правами пользователя. Для получения полного контекста учитывай пагинацию. API истории отдаёт все события MCP, который разбивает их на страницы.
 
 ## Установка
 
