@@ -232,25 +232,34 @@ def register(mcp):
         return await attach(dataset_id, document_id, None,
                             f"datasets/{dataset_id}/documents/{document_id}", doc["name"])
 
-    @mcp.tool()
-    async def ragflow_get_image(dataset_id: str, document_id: str, chunk_id: str,
-                                image_id: str = "", position_index: int | None = None) -> dict:
-        """Прикрепить изображение по image_id или вырезку PDF по индексу positions с нуля. Это не полный документ. Для оригинального файла используй ragflow_download_document."""
+    async def image_source(dataset_id, document_id, chunk_id, image_id, position_index):
         source = await ragflow_get_chunk(dataset_id, document_id, chunk_id)
         if position_index is not None:
             check(not image_id and 0 <= position_index < len(source["positions"]),
                   "Выберите одну область из positions без image_id.")
             box = source["positions"][position_index]
             check(box[0] in source["pages"], "Нет подтверждённой страницы PDF.")
-            result = await attach(dataset_id, document_id, None,
-                                  f"datasets/{dataset_id}/documents/{document_id}",
-                                  source["document_name"], box=box)
-            return dict(result, chunk_id=chunk_id, position=box)
+            return f"datasets/{dataset_id}/documents/{document_id}", source["document_name"], None, box
         check(image_id and source["image_id"] == image_id, "У фрагмента нет такого изображения.")
         check(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}", image_id) and ".." not in image_id)
-        result = await attach(dataset_id, document_id, image_id,
-                              f"documents/{document_id}/images/{image_id}", "",
-                              f"documents/images/{image_id}")
-        return dict(result, chunk_id=chunk_id)
+        return (f"documents/{document_id}/images/{image_id}", "",
+                f"documents/images/{image_id}", None)
+
+    @mcp.tool(annotations=read)
+    async def ragflow_inspect_image(dataset_id: str, document_id: str, chunk_id: str,
+                                    image_id: str = "", position_index: int | None = None) -> dict:
+        """Посмотреть одно найденное изображение или область PDF локальной vision-моделью, не отправляя в чат. После проверки прикрепи подходящее через ragflow_get_image."""
+        path, name, fallback, box = await image_source(dataset_id, document_id, chunk_id, image_id, position_index)
+        data = await client.preview(path, name, fallback, box)
+        return {"image_base64": data, "mime_type": "image/jpeg"}
+
+    @mcp.tool()
+    async def ragflow_get_image(dataset_id: str, document_id: str, chunk_id: str,
+                                image_id: str = "", position_index: int | None = None) -> dict:
+        """Прикрепить изображение по image_id или вырезку PDF по индексу positions с нуля. Это не полный документ. Для оригинального файла используй ragflow_download_document."""
+        path, name, fallback, box = await image_source(dataset_id, document_id, chunk_id, image_id, position_index)
+        result = await attach(dataset_id, document_id, image_id or None,
+                              path, name, fallback, box)
+        return dict(result, chunk_id=chunk_id, **({"position": box} if box else {}))
 
     return client

@@ -1,5 +1,7 @@
 """Bounded, read-only RAGFlow transport. No default credentials on the shared pool."""
 import asyncio
+import base64
+import io
 import json
 import logging
 import math
@@ -11,7 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from mcp.server.fastmcp.exceptions import ToolError
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .auth import resolve_auth
 from .config import AGENT_FILE_UPLOAD_FROM_TEMPLATE_URL, POPPLER_PATH
@@ -102,6 +104,23 @@ def inspect_file(stream, name, mime, image):
     return name, kind
 
 
+def encode_preview(stream):
+    """Small JPEG for the local model; never published as a chat attachment."""
+    stream.seek(0)
+    try:
+        with Image.open(stream, formats=["JPEG", "PNG", "GIF", "WEBP", "BMP"]) as image:
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            image.thumbnail((1280, 1280))
+            for quality in (80, 65, 50):
+                output = io.BytesIO()
+                image.save(output, format="JPEG", quality=quality, optimize=True)
+                if output.tell() <= 1024 * 1024:
+                    return base64.b64encode(output.getvalue()).decode("ascii")
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise ToolError("Не удалось подготовить изображение для просмотра.") from None
+    raise ToolError("Изображение слишком велико для просмотра.")
+
+
 class Client:
     def __init__(self, base, key, transport=None):
         url = urlsplit(base)
@@ -183,24 +202,33 @@ class Client:
             except (ValueError, httpx.HTTPError, RecursionError):
                 raise ToolError(INVALID) from None
 
+    async def _load_file(self, stream, path, name, fallback=None, box=None):
+        try:
+            mime, size = await self.request(path, target=stream,
+                                            max_bytes=LIMIT if fallback else DOCUMENT_LIMIT)
+        except Missing:
+            if not fallback:
+                raise
+            mime, size = await self.request(fallback, target=stream, max_bytes=LIMIT)
+        name, mime = await asyncio.to_thread(inspect_file, stream, name, mime, bool(fallback))
+        if box:
+            check(mime == "application/pdf")
+            async with self.slots:
+                size = await asyncio.to_thread(render_region, stream, box)
+            name, mime = await asyncio.to_thread(inspect_file, stream, "image.png", "image/png", True)
+        return name, mime, size
+
+    async def preview(self, path, name, fallback=None, box=None):
+        with TemporaryFile(buffering=0) as stream:
+            await self._load_file(stream, path, name, fallback, box)
+            return await asyncio.to_thread(encode_preview, stream)
+
     async def attach(self, turn, path, name, fallback=None, box=None):
         auth, error = resolve_auth(turn.token)
         check(auth, "Нет доступа к вложениям ServiceDesk.")
         # Poppler inherits the file descriptor, so Python and the OS must share the offset.
         with TemporaryFile(buffering=0) as stream:
-            try:
-                mime, size = await self.request(path, target=stream,
-                                                max_bytes=LIMIT if fallback else DOCUMENT_LIMIT)
-            except Missing:
-                if not fallback:
-                    raise
-                mime, size = await self.request(fallback, target=stream, max_bytes=LIMIT)
-            name, mime = await asyncio.to_thread(inspect_file, stream, name, mime, bool(fallback))
-            if box:
-                check(mime == "application/pdf")
-                async with self.slots:
-                    size = await asyncio.to_thread(render_region, stream, box)
-                name, mime = inspect_file(stream, "image.png", "image/png", True)
+            name, mime, size = await self._load_file(stream, path, name, fallback, box)
             try:
                 result = await self.http.post(
                     AGENT_FILE_UPLOAD_FROM_TEMPLATE_URL, headers=auth.headers,

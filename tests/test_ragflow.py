@@ -26,7 +26,7 @@ class RagflowHttpTest(unittest.IsolatedAsyncioTestCase):
         ) as http:
             request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
             catalog = (await http.post("/mcp", json=request)).json()["result"]["tools"]
-            self.assertEqual(len([t for t in catalog if t["name"].startswith("ragflow_")]), 7)
+            self.assertEqual(len([t for t in catalog if t["name"].startswith("ragflow_")]), 8)
             names = {t["name"] for t in catalog}
             self.assertTrue({"create_ticket", "list_users", "fill_document", "get_current_date",
                              "list_my_tickets", "get_my_ticket_stats", "get_ticket_details",
@@ -197,6 +197,21 @@ class RagflowTest(unittest.IsolatedAsyncioTestCase):
         result = await self.call("get_image", image_id="kb-i.png", chunk_id="c", **self.doc)
         self.assertEqual(result["mime_type"], "image/jpeg")
         self.assertEqual(self.calls[-2].url.path, "/api/v1/documents/d/images/kb-i.png")
+
+    async def test_image_preview_does_not_upload_to_chat(self):
+        import base64
+        buf = io.BytesIO()
+        Image.new("RGB", (20, 10), "red").save(buf, "PNG")
+        self.binary = buf.getvalue()
+        result = await self.call("inspect_image", image_id="kb-i.png", chunk_id="c", **self.doc)
+        self.assertEqual(result["mime_type"], "image/jpeg")
+        self.assertEqual(Image.open(io.BytesIO(base64.b64decode(result["image_base64"]))).size, (20, 10))
+        self.assertFalse(any(r.method == "POST" for r in self.calls))
+
+    async def test_preview_rejects_image_not_linked_to_chunk(self):
+        with self.assertRaises(ToolError):
+            await self.call("inspect_image", image_id="foreign-image", chunk_id="c", **self.doc)
+        self.assertFalse(any("/images/" in r.url.path for r in self.calls))
 
     async def test_image_falls_back_when_ragflow_reports_missing_in_json(self):
         buf = io.BytesIO()
