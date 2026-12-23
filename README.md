@@ -6,16 +6,16 @@ MCP-сервер для ИИ-агента [ServiceDesk](https://github.com/Nikit
 
 | Группа | Тулы |
 |---|---|
-| Инструкции | `list_instructions`, `search_instructions`, `read_instruction`, `list_instruction_images`, `get_instruction_image`, `get_page_screenshot`, `convert_pdf_to_images`, `extract_pdf_images` |
-| Сканы | `ocr_instruction` |
+| База знаний RAGFlow | `ragflow_list_datasets`, `ragflow_list_documents`, `ragflow_search`, `ragflow_get_chunk`, `ragflow_list_document_chunks`, `ragflow_download_document`, `ragflow_get_image`, совместимый `search_ragflow` |
 | Заявки | `list_ticket_categories`, `create_ticket` |
-| Видео | `list_videos`, `transcribe_video` |
 | Документы (вложение пользователя) | `inspect_document`, `fill_document` |
 | Документы (шаблон с сервера) | `list_document_templates`, `inspect_template`, `fill_template` |
 | Дата | `get_current_date` |
 
 Системный промпт агента — в `agent-system-prompt.md`. Приложением он не читается: боевой
 промпт живёт в Yandex AI Studio, здесь его версионируемая копия.
+
+Локальные инструменты инструкций, OCR и видео больше не регистрируются в MCP. Их исходный код и файлы сохранены. Документы для поиска и OCR следует загружать и обрабатывать в RAGFlow.
 
 ## Установка
 
@@ -160,7 +160,9 @@ MCP проверяет свой ключ через `POST /api/v1/internal/mcp/r
 | `MAX_OCR_PAGES` | `300` | потолок страниц в одном документе |
 | `OFFICECLI_BIN` | `officecli` | путь к бинарнику [OfficeCLI](https://github.com/iOfficeAI/OfficeCLI) (заполнение docx/xlsx/pptx), см. «Заполнение документов» |
 
-## Расшифровка видео
+## Расшифровка видео в сохранённом коде Legacy
+
+Этот инструмент отключён в каталоге MCP. Описание ниже оставлено для сопровождающих исходного кода.
 
 `transcribe_video("урок.mp4")` кладёт результат в папку инструкций как
 `урок (расшифровка видео).txt`, после чего запись доступна обычному `search_instructions`.
@@ -174,7 +176,9 @@ MCP проверяет свой ключ через `POST /api/v1/internal/mcp/r
 Состояние задач живёт в памяти процесса: перезапуск сервера теряет незавершённую работу,
 и следующий вызов начнёт её заново. Готовый файл при этом не бьётся — запись атомарная.
 
-## Распознавание сканов
+## Распознавание сканов в сохранённом коде Legacy
+
+Этот инструмент отключён в каталоге MCP. Для текущей базы знаний используется OCR в RAGFlow.
 
 Отсканированная инструкция — это PDF, внутри которого вместо текста лежат картинки
 страниц. `pypdf` достаёт из неё пустоту, поэтому `search_instructions` такой файл не

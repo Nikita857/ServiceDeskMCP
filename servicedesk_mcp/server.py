@@ -13,17 +13,14 @@ from .introspection import authorization_ready
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from .config import BASE_DIR, IMAGES_DIR, MCP_HOST, MCP_PORT, POPPLER_PATH, TEMPLATES_DIR, TESSERACT_CMD, TESSERACT_LANG, VIDEO_DIR
+from .config import MCP_HOST, MCP_PORT, POPPLER_PATH, TEMPLATES_DIR
 from . import datetime_tool
 from .auth_middleware import TurnAuthMiddleware
 from .conversation import tools as conversation_tools
 from .documents import tools as document_tools
-from .instructions import tools as instruction_tools
-from .ocr import tools as ocr_tools
 from . import ragflow
 from .tickets import tools as ticket_tools
 from .users import tools as user_tools
-from .video import tools as video_tools
 
 logger = logging.getLogger("servicedesk-mcp")
 
@@ -50,11 +47,8 @@ def build_server() -> FastMCP:
         ),
     )
     conversation_tools.register(mcp)
-    instruction_tools.register(mcp)
-    ocr_tools.register(mcp)
     ticket_tools.register(mcp)
     user_tools.register(mcp)
-    video_tools.register(mcp)
     document_tools.register(mcp)
     datetime_tool.register(mcp)
     mcp.ragflow_client = ragflow.register(mcp)
@@ -98,16 +92,8 @@ def main() -> None:
     os.environ["FORWARDED_ALLOW_IPS"] = "*"
 
     logger.info("Starting MCP server...")
-    logger.info("Instructions directory: %s", BASE_DIR)
-    logger.info("Images directory: %s", IMAGES_DIR)
-    logger.info("Videos directory: %s", VIDEO_DIR)
     logger.info("Document templates directory: %s", TEMPLATES_DIR)
     logger.info("Poppler path: %s", POPPLER_PATH or "(from PATH)")
-    logger.info("Tesseract: %s (%s)", TESSERACT_CMD, TESSERACT_LANG)
-
-    if not os.path.isdir(BASE_DIR):
-        logger.warning("Instructions directory does not exist: %s", BASE_DIR)
-
     logger.info("Listening on %s:%s", MCP_HOST, MCP_PORT)
     uvicorn.run(build_app(), host=MCP_HOST, port=MCP_PORT)
 

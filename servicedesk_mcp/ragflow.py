@@ -227,7 +227,7 @@ def register(mcp):
 
     @mcp.tool()
     async def ragflow_download_document(dataset_id: str, document_id: str) -> dict:
-        """Прикрепить оригинал к текущему диалогу только по просьбе пользователя."""
+        """Прикрепить оригинальный файл целиком. Вызывай, когда пользователь просит PDF, файл или документ целиком. dataset_id и document_id бери из поиска или списка документов."""
         doc = await get_doc(dataset_id, document_id)
         return await attach(dataset_id, document_id, None,
                             f"datasets/{dataset_id}/documents/{document_id}", doc["name"])
@@ -235,7 +235,7 @@ def register(mcp):
     @mcp.tool()
     async def ragflow_get_image(dataset_id: str, document_id: str, chunk_id: str,
                                 image_id: str = "", position_index: int | None = None) -> dict:
-        """Прикрепить иллюстрацию по image_id или область PDF по индексу positions с нуля."""
+        """Прикрепить изображение по image_id или вырезку PDF по индексу positions с нуля. Это не полный документ. Для оригинального файла используй ragflow_download_document."""
         source = await ragflow_get_chunk(dataset_id, document_id, chunk_id)
         if position_index is not None:
             check(not image_id and 0 <= position_index < len(source["positions"]),

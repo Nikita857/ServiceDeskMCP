@@ -18,21 +18,10 @@ pytest.importorskip("PIL", reason="сборка сервера тянет реа
 pytest.importorskip("pdf2image", reason="сборка сервера тянет реальные PDF-зависимости")
 
 EXPECTED_TOOLS = {
-    "list_instructions",
-    "search_instructions",
-    "read_instruction",
-    "list_instruction_images",
-    "get_instruction_image",
-    "get_page_screenshot",
-    "convert_pdf_to_images",
-    "extract_pdf_images",
-    "ocr_instruction",
     "list_ticket_categories",
     "create_ticket",
     "list_users",
     "set_conversation_title",
-    "list_videos",
-    "transcribe_video",
     "inspect_document",
     "fill_document",
     "list_document_templates",
@@ -42,8 +31,24 @@ EXPECTED_TOOLS = {
 }
 
 
-def test_all_tools_are_registered():
+def test_all_tools_are_registered(monkeypatch):
     from servicedesk_mcp.server import build_server
 
+    monkeypatch.delenv("RAGFLOW_BASE_URL", raising=False)
+    monkeypatch.delenv("RAGFLOW_URL", raising=False)
     tools = asyncio.run(build_server().list_tools())
     assert {tool.name for tool in tools} == EXPECTED_TOOLS
+
+
+def test_legacy_tools_are_not_registered_with_ragflow(monkeypatch):
+    from servicedesk_mcp.server import build_server
+
+    monkeypatch.setenv("RAGFLOW_BASE_URL", "http://rag.test")
+    monkeypatch.setenv("RAGFLOW_API_KEY", "test-key")
+    monkeypatch.setenv("RAGFLOW_SHARED_DATASET_IDS", "kb")
+    tools = {tool.name for tool in asyncio.run(build_server().list_tools())}
+    assert {"ragflow_search", "ragflow_download_document", "ragflow_get_image"} <= tools
+    assert tools.isdisjoint({"list_instructions", "search_instructions", "read_instruction",
+                             "list_instruction_images", "get_instruction_image", "get_page_screenshot",
+                             "convert_pdf_to_images", "extract_pdf_images", "ocr_instruction",
+                             "list_videos", "transcribe_video"})

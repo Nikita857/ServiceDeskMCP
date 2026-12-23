@@ -27,6 +27,12 @@ class RagflowHttpTest(unittest.IsolatedAsyncioTestCase):
             request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
             catalog = (await http.post("/mcp", json=request)).json()["result"]["tools"]
             self.assertEqual(len([t for t in catalog if t["name"].startswith("ragflow_")]), 7)
+            names = {t["name"] for t in catalog}
+            self.assertTrue({"create_ticket", "list_users", "fill_document", "get_current_date"} <= names)
+            self.assertTrue(names.isdisjoint({"list_instructions", "search_instructions", "read_instruction",
+                                             "list_instruction_images", "get_instruction_image", "get_page_screenshot",
+                                             "convert_pdf_to_images", "extract_pdf_images", "ocr_instruction",
+                                             "list_videos", "transcribe_video"}))
             request.update(method="tools/call", params={"name": "ragflow_list_datasets", "arguments": {}})
             self.assertEqual((await http.post("/mcp", json=request)).status_code, 401)
             with patch("servicedesk_mcp.auth_middleware.introspect", return_value=Turn(7, 8, "turn")), \
