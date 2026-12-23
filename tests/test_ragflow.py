@@ -184,6 +184,20 @@ class RagflowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["mime_type"], "image/jpeg")
         self.assertEqual(self.calls[-2].url.path, "/api/v1/documents/d/images/kb-i.png")
 
+    async def test_image_falls_back_when_ragflow_reports_missing_in_json(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (1, 1)).save(buf, "PNG")
+        self.binary = buf.getvalue()
+        def missing_primary(req):
+            if "/d/images/" in req.url.path:
+                return httpx.Response(200, json={"code": 102, "message": "Image not found: unavailable"})
+            return self.respond(req)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(missing_primary)) as http:
+            with patch.object(self.client, "http", http):
+                result = await self.call("get_image", image_id="kb-i.png", chunk_id="c", **self.doc)
+        self.assertEqual(result["mime_type"], "image/png")
+        self.assertTrue(any(r.url.path == "/api/v1/documents/images/kb-i.png" for r in self.calls))
+
     async def test_crop(self):
         self.crop = True
         self.hit.update(image_id="", positions=[[1, 10, 60, 20, 60]])
@@ -201,3 +215,25 @@ class RagflowTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(ragflow_client, "LIMIT", 3), self.assertRaises(ToolError):
             await self.call("download_document", **self.doc)
         self.assertFalse(any(r.method == "POST" for r in self.calls))
+
+    async def test_download_network_failure_identifies_ragflow_without_exposing_secrets(self):
+        def fail_download(req):
+            if req.url.path.endswith("/documents/d"):
+                raise httpx.ReadError("private-key", request=req)
+            return self.respond(req)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fail_download)) as http:
+            with patch.object(self.client, "http", http), self.assertRaises(ToolError) as error:
+                await self.call("download_document", **self.doc)
+        self.assertIn("[SD_RAGFLOW_UNAVAILABLE]", str(error.exception))
+        self.assertNotIn("private-key", str(error.exception))
+
+    async def test_attachment_upload_failure_identifies_servicedesk_without_exposing_secrets(self):
+        def fail_upload(req):
+            if req.url.path.endswith("generated-from-template"):
+                raise httpx.WriteError("private-key", request=req)
+            return self.respond(req)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fail_upload)) as http:
+            with patch.object(self.client, "http", http), self.assertRaises(ToolError) as error:
+                await self.call("download_document", **self.doc)
+        self.assertIn("[SD_ATTACHMENT_UPLOAD_FAILED]", str(error.exception))
+        self.assertNotIn("private-key", str(error.exception))

@@ -1,6 +1,7 @@
 """Bounded, read-only RAGFlow transport. No default credentials on the shared pool."""
 import asyncio
 import json
+import logging
 import math
 import os
 import re
@@ -16,6 +17,7 @@ from .auth import resolve_auth
 from .config import AGENT_FILE_UPLOAD_FROM_TEMPLATE_URL, POPPLER_PATH
 
 INVALID = "Неожиданный ответ RAGFlow."
+logger = logging.getLogger(__name__)
 LIMIT = 20 * 1024 * 1024
 FORMATS = {
     "pdf": ("application/pdf", b"%PDF-"),
@@ -121,6 +123,9 @@ class Client:
                     params=params, json=body,
                 ) as response:
                     status = response.status_code
+                    if status != 200:
+                        logger.warning("RAGFlow request failed: operation=%s status=%d attempt=%d",
+                                       "download" if target else "api", status, attempt + 1)
                     if status in (429, 502, 503, 504) and not attempt:
                         continue
                     if status == 404:
@@ -129,6 +134,19 @@ class Client:
                     check(status == 200, "RAGFlow недоступен или отклонил запрос.")
                     mime = response.headers.get("content-type", "").split(";")[0].lower().strip()
                     if target and "json" in mime:
+                        raw = bytearray()
+                        async for block in response.aiter_bytes(65536):
+                            raw.extend(block)
+                            check(len(raw) <= 65536, "Неожиданный ответ RAGFlow вместо файла.")
+                        try:
+                            error = json.loads(raw)
+                        except (ValueError, RecursionError):
+                            error = None
+                        if (isinstance(error, dict) and type(error.get("code")) is int
+                                and error["code"] != 0 and isinstance(error.get("message"), str)
+                                and error["message"].startswith("Image not found:")):
+                            raise Missing("Изображение не найдено.")
+                        logger.warning("RAGFlow returned JSON instead of a file")
                         raise ToolError("RAGFlow вернул JSON вместо файла. Проверьте права и наличие ресурса.")
                     check(response.headers.get("content-encoding", "identity") == "identity")
                     if target:
@@ -153,9 +171,11 @@ class Client:
                     check(data["code"] == 0, "RAGFlow вернул ошибку API.")
                     check(isinstance(data.get("data"), (dict, list)))
                     return data["data"]
-            except (httpx.TransportError, TimeoutError):
+            except (httpx.TransportError, TimeoutError) as exc:
+                logger.warning("RAGFlow request failed: operation=%s attempt=%d error=%s",
+                               "download" if target else "api", attempt + 1, type(exc).__name__)
                 if attempt:
-                    raise ToolError("RAGFlow недоступен.") from None
+                    raise ToolError("[SD_RAGFLOW_UNAVAILABLE] RAGFlow недоступен.") from None
             except (ValueError, httpx.HTTPError, RecursionError):
                 raise ToolError(INVALID) from None
 
@@ -181,11 +201,17 @@ class Client:
                     AGENT_FILE_UPLOAD_FROM_TEMPLATE_URL, headers=auth.headers,
                     data={"conversationId": str(turn.conversation_id)},
                     files={"file": (name, stream, mime)})
-                result.raise_for_status()
+                if result.is_error:
+                    logger.warning("ServiceDesk attachment upload failed: status=%d", result.status_code)
+                    raise ToolError("[SD_ATTACHMENT_UPLOAD_FAILED] ServiceDesk отклонил сохранение вложения.")
                 url = result.json()["data"]["downloadUrl"]
                 check(isinstance(url, str) and re.fullmatch(r"https?://[^\s|\[\]()<>]+", url),
                       "Некорректная ссылка ServiceDesk.")
-            except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                raise ToolError("Не удалось сохранить вложение в диалоге.") from None
+            except httpx.HTTPError as exc:
+                logger.warning("ServiceDesk attachment upload failed: error=%s", type(exc).__name__)
+                raise ToolError("[SD_ATTACHMENT_UPLOAD_FAILED] Не удалось передать вложение в ServiceDesk.") from None
+            except (KeyError, TypeError, ValueError):
+                logger.warning("ServiceDesk attachment upload failed: invalid response")
+                raise ToolError("[SD_ATTACHMENT_UPLOAD_FAILED] Некорректный ответ ServiceDesk при сохранении вложения.") from None
             return {"filename": name, "mime_type": mime, "size": size,
                     "attachment": f"[[SD_FILE|{url}|{name}]]"}
