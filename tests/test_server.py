@@ -45,6 +45,15 @@ def test_all_tools_are_registered(monkeypatch):
     assert {tool.name for tool in tools} == EXPECTED_TOOLS
 
 
+def test_user_search_parameters_are_exposed_without_turn_secrets():
+    from servicedesk_mcp.server import build_server
+
+    tool = next(t for t in asyncio.run(build_server().list_tools()) if t.name == "list_users")
+    params = tool.inputSchema["properties"]
+    assert {"name", "department", "position", "page", "page_size"} <= set(params)
+    assert "token" not in params and "conversation_id" not in params
+
+
 def test_legacy_tools_are_not_registered_with_ragflow(monkeypatch):
     from servicedesk_mcp.server import build_server
 

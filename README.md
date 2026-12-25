@@ -440,3 +440,9 @@ docker compose -p servicedesk-mcp-dev --env-file .env.dev -f compose.dev.yml log
 Проверка без рабочей базы — `python -m unittest discover -s tests -p test_ragflow.py`. Используются MockTransport, локальный ASGI и синтетический PDF.
 
 См. [REST API](https://ragflow.io/docs/v1.1.0/http_api_reference), [маршруты](https://github.com/infiniflow/ragflow/blob/43ee1ef65c11b15f6979c7a487fed7cc47a3da98/internal/router/router.go#L213-L220), [преобразование рамок](https://github.com/infiniflow/ragflow/blob/43ee1ef65c11b15f6979c7a487fed7cc47a3da98/internal/parser/parser/pdf_external_block.go#L340-L345).
+
+## Справочник сотрудников
+
+`list_users(name="", department="", position="", page=0, page_size=50)` ищет активных сотрудников по подстроке ФИО, названия отдела и должности без учёта регистра. Фильтры необязательные и объединяются условием «и»; страницы нумеруются с нуля, размер от 1 до 100. Ответ содержит общее количество совпадений и номер следующей страницы. Например: `list_users(department="ИТ", position="инженер", page=0, page_size=20)`.
+
+MCP передаёт фильтры в `GET /api/v1/users/directory/search`, поэтому для поиска необходимо обновить и backend, и MCP-сервер. Запросы без фильтров используют совместимый маршрут `/api/v1/users/directory`. Доступ проверяется от имени пользователя с правом `PERM_USER_READ`; кэш страницы ограничен текущим токеном хода и параметрами запроса.

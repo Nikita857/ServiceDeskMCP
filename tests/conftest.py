@@ -112,7 +112,7 @@ class Backend:
 
     def get(self, url, headers=None, timeout=None, params=None):
         self.gets.append({"url": url, "headers": headers, "params": params})
-        if url.endswith("/users/directory"):
+        if url.endswith("/users/directory") or url.endswith("/users/directory/search"):
             if isinstance(self.directory_response, Exception):
                 raise self.directory_response
             if self.directory_response is None:
